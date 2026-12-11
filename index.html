@@ -473,6 +473,36 @@ body.report-full #reportFrame{height:calc(100vh - 24px)}
 .cc-note{font-size:11.5px;color:#7d766a;line-height:1.75;margin-top:10px;
   border-top:1px dashed rgba(236,229,214,.1);padding-top:9px}
 
+/* ---------- 类型判定 / 抽样配置 / 类型归类 ---------- */
+.type-tbl td:first-child{white-space:nowrap}
+.type-tbl .type-val{color:#ecc887;font-size:13px}
+.type-panel .sim-lead{margin-top:10px}
+
+.samp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px;margin:12px 0}
+.samp-item{display:flex;flex-direction:column;gap:4px;padding:11px 13px;
+  border:1px solid rgba(236,229,214,.1);border-radius:8px;background:rgba(255,255,255,.015)}
+.samp-item .sl{font-size:12px;color:#d8a755}
+.samp-item input,.samp-item select{background:rgba(255,255,255,.03);
+  border:1px solid rgba(216,167,85,.28);border-radius:5px;color:#d8d0c0;
+  padding:5px 9px;font-size:12px;outline:none}
+.samp-item .su{font-size:11px;color:#7d766a;margin-top:-2px}
+.samp-item .sd{font-size:10.5px;color:#6f695e;line-height:1.65;margin-top:2px}
+.samp-actions{display:flex;gap:9px;align-items:center;margin-top:12px}
+.samp-report{font-size:12px;line-height:1.9;color:#bdb4a4;margin-top:12px;
+  border-left:3px solid var(--gold);padding:10px 14px;background:rgba(216,167,85,.05)}
+.samp-report b{color:#ecc887}
+
+.tg-dim-tabs{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}
+.tg-dim-tabs button{cursor:pointer;background:transparent;border:1px solid rgba(216,167,85,.28);
+  color:#bdb4a4;border-radius:6px;padding:5px 12px;font-size:12px;transition:.16s}
+.tg-dim-tabs button:hover{border-color:rgba(216,167,85,.6);color:#ecc887}
+.tg-dim-tabs button.on{background:rgba(216,167,85,.17);color:#ecc887;border-color:rgba(216,167,85,.55)}
+.tg-tbl tr.tg-hi td{background:rgba(216,167,85,.06)}
+.tg-same{color:#9db89a}
+.tg-detail{font-size:12px;line-height:1.85;color:#bdb4a4;margin-top:12px;
+  border:1px dashed rgba(236,229,214,.14);border-radius:8px;padding:11px 14px}
+.tg-detail b{color:#ecc887}
+
 </style>
 </head>
 <body>
@@ -1319,8 +1349,71 @@ ZW.scoreYear=function(C,y){
           quanYin:quanYin,change:change,intensity:intensity,center:1+score,yi:yi};
 };
 
+/* ============================================================
+   波动区间计算（区间上下限）
+   ------------------------------------------------------------
+   口径说明（界面上同步展示）：
+   数据字段：
+     s.intensity  该年四化引动烈度（由 scoreYear 累加各条引动项的 |w| 得到）
+     s.score      该年流年分值（区间中心相对于基准 1.000 的偏移）
+     s.change     是否换限年
+     s.quanYin    是否四化全引年
+     s.det[]      各条引动明细（可列出贡献最大的几条作为依据）
+   计算逻辑：
+     半宽 raw = 基础宽度 + 引动烈度 × 烈度系数
+                + 换限加成(0.06) + 全引加成(0.10)
+     半宽 cap = min(raw, 区间最大宽度)   ← 上限限幅
+     半宽 floor= max(半宽, 区间最小宽度) ← 下限保底
+     上限 = 中心值 + 半宽
+     下限 = 中心值 − 半宽
+   生效条件：
+     · band.enabled = false 时不计算，band 字段为 null
+     · 上下限以「指数点数」为单位，与 K 线纵轴同尺度
+     · 不设上下限为 0 的硬边界（允许跨过 1.000 与 0）
+   ============================================================ */
+ZW.buildBand=function(s, cfg){
+  cfg = cfg || {};
+  if(cfg.enabled===false) return null;
+  var base    = (cfg.base!==undefined?cfg.base:0.050);
+  var coef    = (cfg.intensityCoef!==undefined?cfg.intensityCoef:0.180);
+  var maxW    = (cfg.maxWidth!==undefined?cfg.maxWidth:0.450);
+  var minW    = (cfg.minWidth!==undefined?cfg.minWidth:0.025);
+  var half = base + (s.intensity||0)*coef;
+  var addons=[];
+  if(s.change){ half+=0.06; addons.push("换限年 +0.060"); }
+  if(s.quanYin){ half+=0.10; addons.push("四化全引年 +0.100"); }
+  var raw=half;
+  var capped=false, floored=false;
+  if(half>maxW){ half=maxW; capped=true; }
+  if(half<minW){ half=minW; floored=true; }
+  var center=s.center;
+  var hi=center+half, lo=center-half;
+  /* 贡献最大的引动项（取 |w| 前三），作为界面展示的依据 */
+  var main=(s.det||[]).filter(function(d){return d.typ!=="宫";})
+    .sort(function(a,b){return Math.abs(b.w)-Math.abs(a.w);}).slice(0,3);
+  var reasons=main.map(function(d){ return d.typ+d.star+"→"+d.to+"（"+d.w.toFixed(2)+"）"; });
+  return {
+    low: Math.round(lo*1000)/1000,
+    high: Math.round(hi*1000)/1000,
+    half: Math.round(half*1000)/1000,
+    rawHalf: Math.round(raw*1000)/1000,
+    capped: capped, floored: floored,
+    center: Math.round(center*1000)/1000,
+    intensity: Math.round((s.intensity||0)*1000)/1000,
+    reasons: reasons,
+    addons: addons,
+    /* 计算式字符串，直接展示给用户看 */
+    formula: "半宽 = "+base.toFixed(3)+" + "+Math.round((s.intensity||0)*1000)/1000+"×"+coef.toFixed(2)
+            + (addons.length?(" + "+addons.join(" + ")):"")
+            + " = "+Math.round(raw*1000)/1000
+            + (capped?(" → 超上限，限幅至 "+maxW.toFixed(3)):"")
+            + (floored?(" → 低于下限，保底至 "+minW.toFixed(3)):"")
+            + "；区间 ["+Math.round(lo*1000)/1000+", "+Math.round(hi*1000)/1000+"]"
+  };
+};
+
 /* 生成 84 年 OHLC（初始值 1.000） */
-ZW.buildKline=function(C,years){
+ZW.buildKline=function(C,years, bandCfg){
   years=years||84;
   var out=[], prev=1.0, y0=C.meta.birthYear;
   for(var i=0;i<years;i++){
@@ -1333,12 +1426,17 @@ ZW.buildKline=function(C,years){
     var o=prev;
     var hi=Math.max(o,c)+sp*(c>=o?0.55:0.35);
     var lo=Math.max(0.05,Math.min(o,c)-sp*(c>=o?0.35:0.55));
+    /* 波动区间：以最终收盘值为中心 */
+    var finalC=Math.round(c*1000)/1000;
+    var band=ZW.buildBand({center:finalC, intensity:s.intensity, change:s.change,
+                           quanYin:s.quanYin, det:s.det}, bandCfg);
     out.push({year:y,age:i+1,gz:s.gz,palace:s.palace,daXian:s.daXian,dxNo:s.dxNo,
               open:Math.round(o*1000)/1000,high:Math.round(hi*1000)/1000,
               low:Math.round(lo*1000)/1000,close:Math.round(c*1000)/1000,
               chg:Math.round((c-o)*1000)/1000,score:Math.round(s.score*1000)/1000,
               level:s.level,stars:s.stars,force:s.force,quanYin:s.quanYin,change:s.change,
-              overlap:s.overlap,det:s.det,yi:{gan:s.yi.gan,zhi:s.yi.zhi,hua:s.yi.hua}});
+              overlap:s.overlap,det:s.det,band:band,
+              yi:{gan:s.yi.gan,zhi:s.yi.zhi,hua:s.yi.hua}});
     prev=c;
   }
   return out;
@@ -1888,6 +1986,8 @@ function findCrossYear(C, opts){
   var y0 = opts.y0 || 1900, y1 = opts.y1 || 2099;
   var maxScan = opts.maxScan || 90000;
   var dayStep = opts.dayStep || 3;      /* 每 4 天扫一次，降低耗时 */
+  var strategy = opts.strategy || 'even';   /* even 均匀 | random 随机 */
+  var seed = opts.seed || 20260711;         /* 随机策略的种子，保证可复现 */
   var myFp = ZW.FP.fingerprint(C);
   var mySig = myFp.sig1;
   var myMingZhi = C.meta.mingZhi;
@@ -1900,11 +2000,31 @@ function findCrossYear(C, opts){
   var totalYears = y1 - y0 + 1;
   var perYear = Math.max(150, Math.floor(maxScan / totalYears));
 
+  /* 随机策略：预先为每一年生成一个确定性伪随机偏移量，
+     让抽样点在月/日/时上分散，但每年配额不变。
+     用线性同余 + 种子，年份固定则结果固定，可复现。 */
+  function randFor(y){
+    var x = (y * 1103515245 + seed * 12345) & 0x7fffffff;
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    return (x % 1000) / 1000;
+  }
+  function dayStepFor(y){
+    if(strategy!=='random') return dayStep;
+    var r = randFor(y);
+    return dayStep + Math.floor(r * dayStep);   /* 步长在 [dayStep, 2*dayStep) 抖动 */
+  }
+  function hourOffsetFor(y){
+    if(strategy!=='random') return 0;
+    return Math.floor(randFor(y + 7) * 12);      /* 起始时辰随机错开 */
+  }
+
   for(var y=y0; y<=y1; y++){
     var yearScanned = 0;
+    var dStep = dayStepFor(y);
+    var hOff = hourOffsetFor(y);
     for(var mo=1; mo<=12; mo++){
-      for(var d=1; d<=30; d+=dayStep){
-        for(var h=0; h<12; h++){
+      for(var d=1; d<=30; d+=dStep){
+        for(var h=hOff; h<12; h++){
           if(scanned>=maxScan || yearScanned>=perYear) break;
           scanned++; yearScanned++;
           /* 快速预筛：只看命宫地支与五行局，不建完整指纹。
@@ -1923,7 +2043,8 @@ function findCrossYear(C, opts){
             hour: h, hourZhi: ZW.hourZhi(h).zhi,
             gz: sub.meta.yearGZ,
             lunar: sub.meta.lunar.monthName + sub.meta.lunar.dayName,
-            sim: sim, fp: f, chart: sub
+            sim: sim, fp: f, chart: sub,
+            sampleYear: y, sampleStrategy: strategy
           });
         }
       }
@@ -1936,7 +2057,19 @@ function findCrossYear(C, opts){
     if(seen[k]) return; seen[k]=1; dedup.push(x);
   });
   dedup.sort(function(a,b){ return b.sim.total-a.sim.total; });
-  return {list: dedup, scanned: scanned, sig: mySig};
+  /* 记录年份分布，便于界面说明样本来源 */
+  var yearDist={};
+  dedup.forEach(function(x){ yearDist[x.sampleYear]=(yearDist[x.sampleYear]||0)+1; });
+  var years=Object.keys(yearDist).map(Number).sort(function(a,b){return a-b;});
+  return {list: dedup, scanned: scanned, sig: mySig,
+    sampling: {
+      strategy: strategy, strategyLabel: strategy==='random' ? '随机抽样' : '均匀抽样',
+      y0: y0, y1: y1, maxScan: maxScan, dayStep: dayStep, seed: seed,
+      perYear: perYear, totalYears: totalYears, scanned: scanned,
+      hitCount: dedup.length,
+      yearMin: years.length?years[0]:null, yearMax: years.length?years[years.length-1]:null,
+      yearCoverage: years.length, yearDist: yearDist
+    }};
 }
 
 /* ============================================================
@@ -1988,14 +2121,20 @@ function analyze(C, opts){
 
   var sameYear = opts.skipSameYear ? [] : scanSameYear(C, opts);
   var celebs = compareCelebs(C);
-  var crossYear = opts.skipCrossYear ? [] : findCrossYear(C, opts).list;
+  var crossRes = opts.skipCrossYear ? {list:[],sampling:null} : findCrossYear(C, opts);
+  var crossYear = crossRes.list;
+
+  /* 类型分类：五个判定维度 */
+  var myType = ZW.TYPE ? ZW.TYPE.classify(C) : null;
 
   return {
     profile: profile,
     fp: myFp,
+    type: myType,
     sameYear: sameYear.sameYear,
     sameYearScanned: sameYear.scanned,
     crossYear: crossYear,
+    sampling: crossRes.sampling,
     celebs: celebs,
     /* 统计 */
     stats: {
@@ -4613,6 +4752,354 @@ ZW.STAR_CARDS.render=render;
 </script>
 <script>
 /* ============================================================
+   同类型命盘 · 类型分类引擎  type-classify.js
+   ------------------------------------------------------------
+   把「同类型」从模糊说法变成可判定的维度：
+     D1 五行属性  —— 命宫主星的五行 + 年干五行（纳音/天干）
+     D2 五行局    —— 水二局 / 木三局 / 金四局 / 土五局 / 火六局
+     D3 命宫主星  —— 十四主星组合（空宫记借宫）
+     D4 格局类型  —— 依命身与四化关系判定的结构型（8 类）
+     D5 四化落宫  —— 生年四化落入的宫位组合
+   每个维度都带 label（展示名）、get(C) 取值、desc（判定说明）。
+   ============================================================ */
+(function(){
+var ZW=window.ZW||{}; window.ZW=ZW;
+
+function mod(n,m){return ((n%m)+m)%m;}
+
+/* ---- 五行归属：十四主星与十干 ---- */
+var STAR_WX={
+  "紫微":"土","天机":"木","太阳":"火","武曲":"金","天同":"水","廉贞":"火",
+  "天府":"土","太阴":"水","贪狼":"木","巨门":"水","天相":"水","天梁":"土",
+  "七杀":"金","破军":"水"
+};
+var GAN_WX={"甲":"木","乙":"木","丙":"火","丁":"火","戊":"土","己":"土","庚":"金","辛":"金","壬":"水","癸":"水"};
+var JU_WX={"水二局":"水","木三局":"木","金四局":"金","土五局":"土","火六局":"火"};
+
+/* 命宫主星（含借宫）的五行集合 */
+function mingWx(C){
+  var m=C.meta, p=C.P[m.mingZhi];
+  var stars=p.major.length ? p.major.map(function(s){return s.name;})
+                            : C.P[mod(m.mingZhi+6,12)].major.map(function(s){return s.name;});
+  if(!stars.length) return "—";
+  var wx={};
+  stars.forEach(function(s){ var w=STAR_WX[s]; if(w) wx[w]=1; });
+  var ks=Object.keys(wx);
+  if(ks.length===1) return ks[0];
+  if(ks.length===2) return ks.slice().sort().join("·");
+  return ks.length+"行";
+}
+
+/* ---- 命宫主星组合（空宫记借） ---- */
+function mingStars(C){
+  var m=C.meta, p=C.P[m.mingZhi];
+  if(p.major.length) return p.major.map(function(s){return s.name;}).sort().join("+");
+  var b=C.P[mod(m.mingZhi+6,12)].major.map(function(s){return s.name;}).sort().join("+");
+  return b ? "借:"+b : "空对";
+}
+
+/* ---- 格局类型：依命身、四化、生年关系判定 ----
+   判定顺序即优先级，前命中即返回（互斥、穷尽） */
+function pattern(C){
+  var m=C.meta;
+  var ming=C.P[m.mingZhi];
+  var shen=C.P[m.shenZhi];
+  var mingStarNames=ming.major.map(function(s){return s.name;});
+  var shenStars=shen.major.map(function(s){return s.name;});
+  var has=function(arr,n){return arr.indexOf(n)>=0;};
+  var hasAux=function(p,n){return p.aux.some(function(s){return s.name===n;});};
+
+  /* 1. 命身同宫 —— 格局最集中 */
+  if(m.shenZhi===m.mingZhi)
+    return {k:"mingshen", label:"命身同宫", desc:"命宫与身宫同落一宫，格局高度集中，一生主轴单一而深" +
+      "（命宫主星 "+(mingStarNames.join("、")||"空")+"）"};
+
+  /* 2. 禄在命身 —— 先天资源直接落在自身 */
+  var luPal=C.shengHua["禄"].palace;
+  if(luPal===ming.name||luPal===shen.name)
+    return {k:"lu_mingshen", label:"禄在命身", desc:"生年化禄落在命宫或身宫，先天资源与优势直接落在自身，做事有底气、起点较高"};
+
+  /* 3. 忌在命宫 —— 性格课题落在自己身上 */
+  var jiPal=C.shengHua["忌"].palace;
+  if(jiPal===ming.name)
+    return {k:"ji_ming", label:"忌坐命宫", desc:"生年化忌落命宫，一生功课在自身性格与选择上，易多虑、易自我要求高，凡事由内而发" +
+      "（忌星 "+C.shengHua["忌"].star+"）"};
+
+  /* 4. 忌在三方 —— 课题落在环境与关系 */
+  if(ming.sanFang.indexOf(jiPal)>=0)
+    return {k:"ji_sanfang", label:"忌在三方", desc:"生年化忌落命宫三方（"+ming.sanFang.join("、")+"），功课多由环境、他人或事业带出来，而非纯内在"};
+
+  /* 5. 命宫空宫借对宫 —— 格局不自定，靠外缘 */
+  if(!ming.major.length)
+    return {k:"empty_ming", label:"命宫空宫", desc:"命宫无主星，借对宫（"+ming.duiGong+"）之星为用，格局不由自己定，随外缘与际遇浮动"};
+
+  /* 6. 双禄朝垣 / 禄权交驰 */
+  var lu=C.shengHua["禄"], q=C.shengHua["权"];
+  if(lu.palace===ming.name&&q.palace===ming.name)
+    return {k:"luquan_ming", label:"禄权同宫", desc:"生年化禄与化权同落命宫，资源与掌控力兼具，能自主决断，亦易独断"};
+  if(lu.palace===ming.name||lu.palace===shen.name)
+    return {k:"lu_ming", label:"禄在命宫", desc:"生年化禄落命宫，主先天福厚、资源不缺，易因循而浪费优势"};
+
+  /* 7. 官杀混杂 / 魁钺夹辅 —— 辅弼魁钺夹命 */
+  if(hasAux(ming,"左辅")&&hasAux(ming,"右弼"))
+    return {k:"fuwu", label:"辅弼同宫", desc:"左辅右弼同守命宫，得助力、有人缘，做事有同伴襄助"};
+
+  /* 8. 昌曲 —— 文昌文曲入命 */
+  if(hasAux(ming,"文昌")&&hasAux(ming,"文曲"))
+    return {k:"changqu", label:"昌曲入命", desc:"文昌文曲同会命宫，主才华文采、口才与考试文书之利"};
+
+  /* 9. 魁钺 —— 天魁天钺夹命或同宫 */
+  if(hasAux(ming,"天魁")||hasAux(ming,"天钺"))
+    return {k:"kuiyue", label:"魁钺临命", desc:"天魁或天钺守命宫，主逢凶化吉、关键时刻得贵人援手"};
+
+  /* 10. 火星铃星 —— 煞曜入命 */
+  if(hasAux(ming,"火星")||hasAux(ming,"铃星"))
+    return {k:"huoling", label:"火铃入命", desc:"火星或铃星守命，性子急、行动快、爆发力强，但易冲动伤己"};
+
+  /* 11. 空宫对宫为空 —— 双空 */
+  var dui=C.P[mod(m.mingZhi+6,12)];
+  if(!ming.major.length&&!dui.major.length)
+    return {k:"empty_both", label:"命宫双空", desc:"命宫与对宫皆无主星，全盘靠辅煞与四化定调，格局最不稳定、弹性最大"};
+
+  /* 12. 常规 */
+  return {k:"normal", label:"常规格局", desc:"命身异宫、无特殊禄忌结构，属中平之局，起伏随大限与流年引动而定"};
+}
+
+/* ---- 四化落宫组合 ---- */
+function huaCombo(C){
+  var a=ZW.HUA_TYP.map(function(t){ return t+"→"+C.shengHua[t].palace; });
+  return a.join("｜");
+}
+
+/* ============================================================
+   维度定义表
+   每个维度：key / name / desc / get(C) / short(C)
+   ============================================================ */
+var DIMS=[
+  {key:"pattern", name:"格局类型", desc:"依命身同宫、禄忌落宫、空宫借星、辅煞组合等条件判定的结构类型；判定按优先级顺序，命中即止，故互斥且穷尽。",
+   get:function(C){return pattern(C).label;},
+   detail:function(C){return pattern(C);}},
+  {key:"ju", name:"五行局", desc:"由命宫干支纳音定局，决定命宫主星的庙旺落陷，是格局的第一层骨架。",
+   get:function(C){return C.meta.juName;},
+   detail:function(C){return {label:C.meta.juName, desc:"纳音 "+C.meta.nayin+" → "+C.meta.juName};}},
+  {key:"mingWx", name:"五行属性", desc:"命宫主星的五行归属（空宫按借宫主星计），代表命主本体的属性底色；配合年干五行看先天禀赋与后天际遇的配合。",
+   get:function(C){return mingWx(C);},
+   detail:function(C){return {label:mingWx(C), desc:"命宫主星 "+mingStars(C)+" 的五行；年干 "+C.meta.yearGan+"（"+GAN_WX[C.meta.yearGan]+"）"};}},
+  {key:"mingStars", name:"命宫主星", desc:"命宫所坐十四主星（空宫记「借:」并注明所借之宫），是命主性格底色与行事动机的直接来源。",
+   get:function(C){return mingStars(C);},
+   detail:function(C){var m=C.meta,p=C.P[m.mingZhi];
+     return {label:mingStars(C), desc:p.major.length?("命宫 "+p.gan+p.zhi+" 坐 "+p.major.map(function(s){return s.name+"["+s.bright+"]";}).join("、"))
+       :("命宫 "+p.gan+p.zhi+" 无主星，借对宫 "+p.duiGong+" 之星为用")};}},
+  {key:"huaCombo", name:"四化落宫", desc:"生年四化（禄权科忌）各自落入的宫位组合，代表先天资源与功课的分布方式，是「同类型」在因果层面的分界。",
+   get:function(C){return huaCombo(C);},
+   detail:function(C){var d={label:huaCombo(C),desc:""};var arr=[];
+     ZW.HUA_TYP.forEach(function(t){arr.push(t+"（"+C.shengHua[t].star+"）→"+C.shengHua[t].palace);});
+     d.desc=arr.join("；"); return d;}}
+];
+
+/* ============================================================
+   分类工具
+   ============================================================ */
+function classify(C){
+  var out={};
+  DIMS.forEach(function(d){ out[d.key]={label:d.get(C), detail:d.detail?d.detail(C):null}; });
+  return out;
+}
+
+/**
+ * 把一批命盘结果按维度归类
+ * @param items 形如 {chart:C, ...} 的数组
+ * @param dimKey 维度 key
+ * @returns [{key, label, count, items, traits}]
+ */
+function groupBy(items, dimKey){
+  var dim=null;
+  for(var i=0;i<DIMS.length;i++) if(DIMS[i].key===dimKey) dim=DIMS[i];
+  if(!dim) return [];
+  var map={}, order=[];
+  items.forEach(function(it){
+    var c = it.chart || it.C;
+    if(!c) return;
+    var label = dim.get(c);
+    if(!map[label]){ map[label]={key:label,label:label,count:0,items:[],traitCount:{}}; order.push(label); }
+    var g=map[label];
+    g.count++; g.items.push(it);
+    /* 关键特征：收集该组内最突出的标签做差异展示 */
+    var mm=C2meta(c);
+    var traits=[];
+    if(mm.mingStars) traits.push(mm.mingStars);
+    if(mm.huaCombo) traits.push(mm.huaCombo);
+    g.traitCount[mm.huaCombo]= (g.traitCount[mm.huaCombo]||0)+1;
+  });
+  /* 按样本数降序 */
+  order.sort(function(a,b){ return map[b].count-map[a].count; });
+  return order.map(function(k){
+    var g=map[k];
+    /* 组内差异：找出该组中最常见与次常见的四化组合，说明「组内还有细分」 */
+    var combos=Object.keys(g.traitCount).map(function(x){return {c:x,n:g.traitCount[x]};});
+    combos.sort(function(a,b){return b.n-a.n;});
+    g.topCombo=combos.length?combos[0].c:"—";
+    g.subCombos=combos.slice(1,3);
+    g.subCount=combos.length>1?combos[1].n:0;
+    g.total=g.count;
+    return g;
+  });
+}
+
+/* 取一组盘的分类标签（用于 trait 收集） */
+function C2meta(c){
+  var out={};
+  DIMS.forEach(function(d){ out[d.key]=d.get(c); });
+  out.mingStars=out.mingStars||""; out.huaCombo=out.huaCombo||"";
+  return out;
+}
+
+/**
+ * 生成两个同类型样本的关键特征差异
+ */
+function diffTraits(Ca,Cb){
+  var a=classify(Ca), b=classify(Cb), rows=[];
+  DIMS.forEach(function(d){
+    var va=a[d.key].label, vb=b[d.key].label;
+    rows.push({dim:d.name, mine:va, other:vb, same:va===vb,
+      note:a[d.key].detail?a[d.key].detail.desc:""});
+  });
+  return rows;
+}
+
+ZW.TYPE={
+  DIMS:DIMS, classify:classify, groupBy:groupBy, diffTraits:diffTraits,
+  pattern:pattern, mingStars:mingStars, mingWx:mingWx, huaCombo:huaCombo,
+  STAR_WX:STAR_WX, GAN_WX:GAN_WX, JU_WX:JU_WX
+};
+})();
+
+</script>
+<script>
+/* ============================================================
+   参数配置中心  config.js
+   ------------------------------------------------------------
+   所有可调参数集中在此，界面读写同一份，避免散落在各处。
+   每个参数项：key / label / type / value / def / min / max / step / unit / desc
+   持久化：localStorage（键 zw_wb_config）
+   ============================================================ */
+(function(){
+var ZW=window.ZW||{}; window.ZW=ZW;
+var KEY='zw_wb_config';
+
+/* ---------------- 同类型检索 · 跨年抽样 ---------------- */
+var SAMPLING=[
+  {key:'sample.y0', label:'抽样起始年', type:'int', def:1900, min:1900, max:2099, step:1, unit:'年',
+   desc:'跨年同构检索的年份区间下界。区间内每一年都会分配抽样配额，保证时间跨度全覆盖，不会把配额全耗在早年。'},
+  {key:'sample.y1', label:'抽样结束年', type:'int', def:2099, min:1900, max:2099, step:1, unit:'年',
+   desc:'跨年同构检索的年份区间上界。'},
+  {key:'sample.count', label:'抽样数量', type:'int', def:90000, min:5000, max:300000, step:5000, unit:'盘',
+   desc:'本次检索最多排算的命盘总数。数值越大覆盖越广、耗时越长。默认 9 万盘在桌面浏览器约需 5–15 秒。'},
+  {key:'sample.dayStep', label:'日期间隔', type:'int', def:3, min:1, max:15, step:1, unit:'天',
+   desc:'每隔几天取一个公历日作为候选。间隔越小越密，耗时按比例增加。'},
+  {key:'sample.strategy', label:'抽样策略', type:'enum', def:'even',
+   options:[{v:'even', label:'均匀抽样'},{v:'random', label:'随机抽样'}],
+   desc:'均匀抽样：每年固定配额、日期间隔固定，时间分布规整。\n随机抽样：每年配额不变，但日期间隔与起始时辰按年份做伪随机抖动，样本在月/日/时上更分散（种子固定，结果可复现）。'},
+  {key:'sample.seed', label:'随机种子', type:'int', def:20260711, min:1, max:99999999, step:1,
+   desc:'随机策略的种子。同一种子 + 同一年份区间 = 同一批样本，便于复现与对照。'}
+];
+
+/* ---------------- 人生K线 · 波动区间 ---------------- */
+var BAND=[
+  {key:'band.enabled', label:'显示波动区间', type:'bool', def:true,
+   desc:'开启后，K 线图上每根柱会绘制一条竖向区间带，表示该年运势指数的上下限范围（而非影线的高低点）。'},
+  {key:'band.base', label:'基础波动宽度', type:'float', def:0.050, min:0, max:0.300, step:0.010,
+   desc:'所有年份都有的基础不确定性带。以指数点数计（1.000 为基准）。数值越大，每年的区间越宽。'},
+  {key:'band.intensityCoef', label:'引动烈度系数', type:'float', def:0.180, min:0, max:1.000, step:0.010,
+   desc:'四化引动烈度（intensity）每增加 1 分，区间在基础宽度上额外扩张多少。烈度越高，该年变数越大、区间越宽。'},
+  {key:'band.maxWidth', label:'区间最大宽度', type:'float', def:0.450, min:0.050, max:1.500, step:0.020,
+   desc:'区间半宽的上限（以指数点数计，单侧）。防止极端年份区间无限扩张而失去可读性。'},
+  {key:'band.minWidth', label:'区间最小宽度', type:'float', def:0.025, min:0.005, max:0.200, step:0.005,
+   desc:'区间半宽的下限（以指数点数计，单侧）。即使最平静的年份也保留一点余量，表示流年仍有变数。'}
+];
+
+/* ---------------- 汇总 ---------------- */
+var ALL=SAMPLING.concat(BAND);
+var DEFAULTS={};
+ALL.forEach(function(p){ DEFAULTS[p.key]=p.def; });
+
+var store={};
+function load(){
+  store={};
+  try{
+    var raw=localStorage.getItem(KEY);
+    if(raw) store=JSON.parse(raw)||{};
+  }catch(e){ store={}; }
+}
+function save(){
+  try{ localStorage.setItem(KEY, JSON.stringify(store)); }catch(e){}
+}
+function get(k){
+  if(store[k]!==undefined) return store[k];
+  return DEFAULTS[k];
+}
+function set(k,v){
+  store[k]=v; save();
+}
+function reset(){ store={}; save(); }
+function all(){
+  return ALL.map(function(p){
+    return {key:p.key, label:p.label, type:p.type, def:p.def,
+      min:p.min, max:p.max, step:p.step, unit:p.unit, desc:p.desc,
+      options:p.options, value:get(p.key)};
+  });
+}
+function group(name){
+  var g=ALL.filter(function(p){return p.key.indexOf(name+'.')===0;});
+  return g.map(function(p){
+    return {key:p.key,label:p.label,type:p.type,def:p.def,min:p.min,max:p.max,
+      step:p.step,unit:p.unit,desc:p.desc,options:p.options,value:get(p.key)};
+  });
+}
+
+/* 值域校验：数字型超范围则回退到默认 */
+function validate(k,v){
+  var p=null;
+  for(var i=0;i<ALL.length;i++) if(ALL[i].key===k) p=ALL[i];
+  if(!p) return v;
+  if(p.type==='int'||p.type==='float'){
+    var n=Number(v);
+    if(isNaN(n)) return p.def;
+    if(p.min!==undefined && n<p.min) n=p.min;
+    if(p.max!==undefined && n>p.max) n=p.max;
+    if(p.type==='int') n=Math.round(n);
+    return n;
+  }
+  if(p.type==='bool') return !!v;
+  if(p.type==='enum'){
+    var ok=false;
+    (p.options||[]).forEach(function(o){ if(o.v===v) ok=true; });
+    return ok?v:p.def;
+  }
+  return v;
+}
+
+/* 采样参数 → SIM.analyze 的 opts */
+function samplingOpts(){
+  return {
+    y0:get('sample.y0'), y1:get('sample.y1'),
+    maxScan:get('sample.count'), dayStep:get('sample.dayStep'),
+    strategy:get('sample.strategy'), seed:get('sample.seed')
+  };
+}
+
+load();
+
+ZW.CONFIG={
+  SAMPLING:SAMPLING, BAND:BAND, ALL:ALL, DEFAULTS:DEFAULTS,
+  get:get, set:set, reset:reset, all:all, group:group,
+  validate:validate, samplingOpts:samplingOpts, load:load, save:save
+};
+})();
+
+</script>
+<script>
+/* ============================================================
    深度报告 · 专题卷、限运卷、应期卷、方法论  report-extra.js
    ============================================================ */
 (function(){
@@ -4995,15 +5482,65 @@ ZW.renderKline=function(host,C,data){
    '<div class="legend">'+
      '<span><i class="lg-up"></i>阳线（收＞开）</span><span><i class="lg-dn"></i>阴线（收＜开）</span>'+
      '<span><i class="lg-base"></i>基准 1.000</span><span><i class="lg-ma"></i>10 年均线</span>'+
-     '<span><i class="lg-das"></i>八大限分区</span><span><i class="lg-mk"></i>关键节点（加粗）</span></div>'+
+     '<span><i class="lg-das"></i>八大限分区</span><span><i class="lg-mk"></i>关键节点（加粗）</span>'+
+     '<span><i class="lg-band"></i>波动区间（上下限）</span></div>'+
    '<div class="kl-nav"><div class="kl-nav-t">快捷定位</div><div id="klcells"></div></div>'+
-   '<div class="kl-tables"><div><h3>八大限走势</h3><table id="kldas"><thead><tr><th>大限</th><th>年份</th><th>均值</th><th>最低</th><th>最高</th><th>阳线</th></tr></thead><tbody></tbody></table></div>'+
+   '<div class="kl-tables"><div><h3>八大限走势</h3><table id="kldas"><thead><tr><th>大限</th><th>年份</th><th>均值</th><th>最低</th><th>最高</th><th>阳线</th><th>区间下限</th><th>区间上限</th></tr></thead><tbody></tbody></table></div>'+
    '<div><h3>关键节点一览</h3><table id="klmk"><thead><tr><th>年份</th><th>干支</th><th>虚岁</th><th>落宫</th><th>评级</th><th>依据</th></tr></thead><tbody></tbody></table></div></div>'+
    '<div class="kl-method"><h3>数值从哪里来</h3><p>开盘＝上一年收盘（首年固定 <b>1.000</b>）；收盘＝1＋当年流年分值；最高／最低＝开收两端 ± 振幅。振幅由四化引动烈度、换限、四化全引共同决定，<b>影线越长代表该年变数越大</b>。</p>'+
    '<p>流年分值＝四化引动分＋落宫分＋大限基调＋叠象加成＋全引／换限修正。与深度报告卷九共用同一模型，故评级与图形不会互相矛盾。完整权重表见报告卷十一。</p>'+
    '<p class="disclaimer">K 线是「相对上一年」的涨跌，报告评级是「这一年本身」的吉凶，两者不必同向。本图仅供国学研究与娱乐参考，不构成任何决策建议。</p></div>'+
+   '<div class="kl-method band-method" id="bandMethod"><h3>波动区间（上下限）取值依据</h3><div id="bandMethodBody"></div></div>'+
    '</div>';
   host.innerHTML=html;
+
+  /* ---- 波动区间依据说明 ---- */
+  (function(){
+    var bm=host.querySelector('#bandMethodBody');
+    if(!bm) return;
+    var cfg=null;
+    if(ZW.CONFIG){ var g=ZW.CONFIG.group('band'); cfg={}; g.forEach(function(p){cfg[p.key.split('.')[1]]=p.value;}); }
+    if(!cfg) cfg={enabled:true,base:0.050,intensityCoef:0.180,maxWidth:0.450,minWidth:0.025};
+    if(cfg.enabled===false){
+      bm.innerHTML='<p class="dim">波动区间当前已关闭（可在参数设置中开启）。</p>';
+      return;
+    }
+    var sample=data.filter(function(r){return r.band;});
+    var s='';
+    s+='<p class="band-lead">每个年份的 <b>波动区间 [下限, 上限]</b> 表示该年运势指数的可能范围，'+
+       '中心值取该年收盘值，半宽按下列规则计算。区间与影线（high/low）不同：影线是开收盘的极值，'+
+       '区间是<b>对该年本身走势的估计区间</b>。</p>';
+    s+='<table class="band-tbl"><thead><tr><th>环节</th><th>说明</th></tr></thead><tbody>';
+    s+='<tr><td><b>所用数据字段</b></td><td>'+
+       '<code>intensity</code> 该年四化引动烈度（scoreYear 累加各条引动项的 |w|）；'+
+       '<code>score</code> 该年流年分值；<code>center</code>＝1＋score，即区间中心；'+
+       '<code>change</code> 是否换限年；<code>quanYin</code> 是否四化全引年；'+
+       '<code>det[]</code> 各条引动明细（用于列出贡献最大的三项作为依据）。</td></tr>';
+    s+='<tr><td><b>计算逻辑</b></td><td>'+
+       '半宽 raw ＝ 基础宽度 <b>'+cfg.base.toFixed(3)+'</b> ＋ 引动烈度 × 烈度系数 <b>'+cfg.intensityCoef.toFixed(3)+'</b>'+
+       (sample.some(function(r){return r.band&&r.band.addons&&r.band.addons.length;})?
+         ' ＋ 换限年 +0.060 ＋ 四化全引年 +0.100':' ＋ 换限／全引加成')+
+       '。<br>上限 ＝ 中心值 ＋ 半宽；下限 ＝ 中心值 − 半宽。</td></tr>';
+    s+='<tr><td><b>阈值规则</b></td><td>'+
+       '半宽上限 <b>'+cfg.maxWidth.toFixed(3)+'</b>（超限则限幅，防止极端年份区间过宽失去可读性）；'+
+       '半宽下限 <b>'+cfg.minWidth.toFixed(3)+'</b>（保底，表示即使最平静的年份仍有变数）。</td></tr>';
+    s+='<tr><td><b>生效条件</b></td><td>'+
+       '① 参数「显示波动区间」开启；② 该年能算出 intensity 与 center（正常排盘均满足）；'+
+       '③ 限幅与保底只影响半宽，不改中心值；④ 区间不做 0 或 1.000 的硬边界，允许跨过基准线。</td></tr>';
+    s+='</tbody></table>';
+    if(sample.length){
+      var hs=sample.map(function(r){return r.band.half;});
+      var capped=sample.filter(function(r){return r.band.capped;}).length;
+      var floored=sample.filter(function(r){return r.band.floored;}).length;
+      var pick=sample.filter(function(r){return r.band.intensity>0.8;})[0]||sample[0];
+      s+='<p class="band-stat">本盘 '+sample.length+' 年的实际半宽范围 <b>'+
+         Math.min.apply(null,hs).toFixed(3)+' — '+Math.max.apply(null,hs).toFixed(3)+
+         '</b>；触发上限限幅 <b>'+capped+'</b> 年，触发下限保底 <b>'+floored+'</b> 年。</p>';
+      s+='<p class="band-ex"><b>逐年算式示例</b>（以 '+pick.year+' 年为例）：<br>'+E(pick.band.formula)+'</p>';
+    }
+    s+='<p class="dim" style="margin-top:8px">参数可在「运限分析」页的参数设置中调整，调整后区间与本说明同步更新。</p>';
+    bm.innerHTML=s;
+  })();
 
   /* ---- 快捷定位 ---- */
   var cells=host.querySelector("#klcells");
@@ -5018,7 +5555,9 @@ ZW.renderKline=function(host,C,data){
     var v=by[k],cl=v.map(function(x){return x.close;}),up=v.filter(function(x){return x.chg>0;}).length;
     return "<tr><td><b>"+E(k.split("·")[0])+"</b>（第"+v[0].dxNo+"限）</td><td>"+v[0].year+"-"+v[v.length-1].year+"</td>"+
       "<td>"+(cl.reduce(function(a,b){return a+b;},0)/cl.length).toFixed(3)+"</td><td>"+Math.min.apply(null,cl).toFixed(3)+
-      "</td><td>"+Math.max.apply(null,cl).toFixed(3)+"</td><td>"+up+"/"+v.length+"</td></tr>";
+      "</td><td>"+Math.max.apply(null,cl).toFixed(3)+"</td><td>"+up+"/"+v.length+"</td>"+
+      "<td>"+(v[0].band?Math.min.apply(null,v.map(function(x){return x.band.low;})).toFixed(3):"—")+"</td>"+
+      "<td>"+(v[0].band?Math.max.apply(null,v.map(function(x){return x.band.high;})).toFixed(3):"—")+"</td></tr>";
   }).join("");
   host.querySelector("#klmk tbody").innerHTML=markKeys.map(function(y){
     var r=data.find(function(x){return x.year===y;}); if(!r)return "";
@@ -5099,6 +5638,21 @@ ZW.renderKline=function(host,C,data){
     }); ctx.stroke();
     /* K 线 */
     var bw=Math.max(2.5,Math.min(11,step*0.62));
+    /* 波动区间带：先画（在柱体下方，半透明），再画 K 线实体 */
+    var hasBand = rows.some(function(r){return !!r.band;});
+    if(hasBand){
+      rows.forEach(function(r,i){
+        if(!r.band) return;
+        var x=X(i), y1=Y(r.band.high), y2=Y(r.band.low);
+        var bw2=Math.max(4,Math.min(20,step*0.86));
+        ctx.fillStyle="rgba(120,110,92,0.16)";
+        ctx.fillRect(x-bw2/2,Math.min(y1,y2),bw2,Math.abs(y2-y1));
+        ctx.strokeStyle="rgba(150,138,116,0.42)";
+        ctx.lineWidth=1;
+        ctx.beginPath();ctx.moveTo(x-bw2/2,Math.min(y1,y2));ctx.lineTo(x-bw2/2,Math.max(y1,y2));
+        ctx.moveTo(x+bw2/2,Math.min(y1,y2));ctx.lineTo(x+bw2/2,Math.max(y1,y2));ctx.stroke();
+      });
+    }
     rows.forEach(function(r,i){
       var x=X(i),up=r.close>=r.open,col=up?"#b23b30":"#3f7a5c",isMk=!!marks[r.year];
       ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=isMk?1.4:1;
@@ -5129,9 +5683,18 @@ ZW.renderKline=function(host,C,data){
     var det=(r.det||[]).filter(function(d){return d.typ!=="宫";}).map(function(d){
       return d.typ+d.star+"→"+d.to+" <em>"+(d.w>0?"+":"")+d.w.toFixed(2)+" "+d.note+"</em>";
     }).join("<br>");
+    var bandHtml="";
+    if(r.band){
+      bandHtml="<div class='tip-row tip-band'>波动区间 <b>"+r.band.low.toFixed(3)+" — "+r.band.high.toFixed(3)+"</b>（半宽 "+r.band.half.toFixed(3)+"）</div>"+
+        "<div class='tip-det tip-bandwhy'>依据：引动烈度 "+r.band.intensity.toFixed(2)+
+        (r.band.addons&&r.band.addons.length?("；"+r.band.addons.join("；")):"")+
+        (r.band.reasons&&r.band.reasons.length?("<br>主要引动："+E(r.band.reasons.join("、"))):"")+
+        "</div>";
+    }
     tip.innerHTML="<div class='tip-h'>"+r.year+" 年 "+r.gz+"　虚岁 "+r.age+"　"+r.level+" "+"★".repeat(r.stars)+"</div>"+
       "<div class='tip-row'>流年落宫 <b>"+E(r.palace)+"</b>　大限 第"+r.dxNo+"限 "+E(r.daXian)+"</div>"+
       "<div class='tip-row'>开 "+r.open.toFixed(3)+"　高 "+r.high.toFixed(3)+"　低 "+r.low.toFixed(3)+"　收 <b>"+r.close.toFixed(3)+"</b>　<span style='color:"+(r.chg>=0?"#b23b30":"#3f7a5c")+"'>"+(r.chg>=0?"+":"")+r.chg.toFixed(3)+"</span></div>"+
+      bandHtml+
       (r.overlap.length?"<div class='tip-row'>叠象："+E(r.overlap.join("、"))+"</div>":"")+
       "<div class='tip-det'>"+det+"</div>";
     tip.style.display="block";
@@ -5193,7 +5756,8 @@ window.ZW_REPORT_CSS =
   "\n.cv3{bottom:13px;left:13px;border-bottom:2px solid var(--cinnabar);border-left:2px solid var(--cinnabar);}\n.cv4{bottom:13px;right:13px;border-bottom:2px solid var(--cinnabar);border-right:2px solid var(--cinnabar);}\n.cover-line{box-shadow:0 0 0 1px rgba(216,120,104,0.27);}\n\n.rep-toc,.sum-card,.kl-wrap,.path-box,.method-box,.hua-block,.pal-block,.kl-method,.yr-block{\n  border-color:rgba(236,229,214,0.4);\n  box-shadow:inset 0 0 0 2px rgba(33,31,29,0.825),\n             inset 0 0 0 3px rgba(236,229,214,0.07);\n}\n.rep-toc{position:relative;}\n.rep-toc::after{\n  content:\"\";position:absolute;inset:4px;pointer-events:none;\n  border:1px solid rgba(236,229,214,0.09);\n}\n.sec-head{\n  border-bottom:3px solid;\n  border-image:linear-gradient(90deg,rgba(236,229,214,0.85),rgba(236,229,214,0.42) 48%,rgba(236,229,214,0.12) 88%,transparent) 1;\n}\n.sec-head::after{\n  content:\"\";position:absolute;\n}\n.rep-sec h3{\n  border-left:4px solid;\n  border-image:linear-gradient(180deg,rgba(216,120,104,1),rgba(216,120,104,0.525)) 1;\n}\n.rep-foot{\n  border-top:2px solid;\n  border-image:linear-gradient(90deg,transparent,rgba(236,229,214,0.35) 20%,rgba(236,229,214,0.35) 80%,transparent) 1;\n}\n\n/* ---------- 命盘方格 ---------- */\n.mingpan{\n  border-width:3px;border-color:var(--inkline);padding:6px;gap:6px;\n  background:rgba(236,229,214,0.2);\n  box-shadow:inset 0 0 0 3px rgba(33,31,29,0.946),\n             inset 0 0 0 4px rgba(236,229,214,0.16),\n             0 4px 18px rgba(0,0,0,0.204);\n}\n.mp-cell{border:1px solid rgba(236,229,214,0.18);}\n.mp-cell::after{\n  content:\"\";position:absolute;top:0;left:0;width:22px;height:22px;pointer-events:none;\n  background:radial-gradient(circle at 0 0,rgba(236,229,214,0.17),transparent 72%);\n}\n.mp-cell.is-ming{\n  border:2px solid var(--cinnabar);\n  box-shadow:inset 0 0 0 1px rgba(216,120,104,0.24),0 0 0 1px rgba(216,120,104,0.33);\n}\n.mp-cell.is-shen{box-shadow:inset 0 0 0 2px rgba(126,163,196,0.62);}\n.mp-top{border-bottom:1px solid rgba(236,229,214,0.2);}\n.mp-foot{border-top:1px dashed rgba(236,229,214,0.24);}\n.mp-center{\n  border:2px solid rgba(236,229,214,0.34);\n  box-shadow:inset 0 0 0 2px rgba(33,31,29,0.77),inset 0 0 0 3px rgba(236,229,214,0.1);\n  background:\n    radial-gradient(circle at 0 0,rgba(236,229,214,0.1),transparent 60px),\n    radial-gradient(circle at 100% 100%,rgba(236,229,214,0.1),transparent 60px),\n    rgba(236,229,214,0.072);\n}\n.mc-title{border-bottom:2px solid rgba(236,229,214,0.3);}\n.mc-seal{box-shadow:0 0 0 2px rgba(33,31,29,0.77),0 0 0 3px rgba(216,120,104,0.42);}\n\n/* ---------- 表格墨线 ---------- */\ntable{\n  border-left:1px solid rgba(236,229,214,0.2);\n  border-right:1px solid rgba(236,229,214,0.2);\n  border-bottom:2px solid rgba(236,229,214,0.34);\n}\nth{\n  border-top:2px solid rgba(236,229,214,0.3);\n  border-bottom:2px solid rgba(236,229,214,0.46);\n}\ntbody tr:last-child td{border-bottom:1px solid rgba(236,229,214,0.22);}\n\n/* ---------- Tab 墨迹 ---------- */\n.tabs{\n  border-bottom-width:3px;border-bottom-color:var(--inkline);" +
   "\n  border-image:linear-gradient(90deg,rgba(236,229,214,0.18),rgba(236,229,214,0.82) 10%,\n    rgba(236,229,214,0.5) 52%,rgba(236,229,214,0.84) 86%,rgba(236,229,214,0.14)) 1;\n}\n.tabs button.on::after{height:4px;background:linear-gradient(90deg,transparent,var(--cinnabar) 18%,var(--cinnabar) 82%,transparent);}\n.tabs .tab-tools button{border-color:rgba(236,229,214,0.34);}\n\n/* ---------- K 线图外框 ---------- */\n.chartwrap{\n  border:2px solid rgba(236,229,214,0.44);\n  box-shadow:inset 0 0 0 2px rgba(33,31,29,0.88),inset 0 0 0 3px rgba(236,229,214,0.08);\n}\n.kl-ctrl button{border-color:rgba(236,229,214,0.34);}\n.kl-nav{border-top:2px solid rgba(236,229,214,0.28);}\n.legend{border-top:1px dashed rgba(236,229,214,0.22);border-bottom:1px dashed rgba(236,229,214,0.22);padding:8px 0;}\n\n/* ---------- 顶部横幅 ---------- */\n.topbar{\n  border-bottom:2px solid;\n  border-image:linear-gradient(90deg,rgba(236,229,214,0.12),rgba(236,229,214,0.65) 12%,\n    rgba(236,229,214,0.3) 55%,rgba(236,229,214,0.6) 88%,transparent) 1;\n}\n.brand-seal{box-shadow:0 0 0 2px rgba(33,31,29,0.88),0 0 0 3px rgba(216,120,104,0.36);}\n\n/* ---------- 手绘墨框覆盖层 ---------- */\n.frame-ink{\n  position:absolute;inset:0;width:100%;height:100%;\n  pointer-events:none;z-index:9;opacity:.95;\n}\n.login-frame,.rep-cover,.mingpan{position:relative;}\n.mingpan>.frame-ink{z-index:4;}\n.rep-cover>.frame-ink{z-index:4;}\n/* 边框整体加重，与手绘墨线呼应 */\n.login-frame,.report,.mingpan{border-width:3px;}\n.panel,.kl-wrap{border-width:2px;}\n.login-frame{\n  box-shadow:0 20px 66px rgba(0,0,0,0.34),\n             0 0 0 1px rgba(236,229,214,0.22),\n             0 0 0 7px rgba(236,229,214,0.045),\n             inset 0 0 0 5px rgba(33,31,29,0.902),\n             inset 0 0 0 6px rgba(236,229,214,0.13);\n}\n.report{\n  box-shadow:0 4px 22px rgba(0,0,0,0.153),\n             0 0 0 1px rgba(236,229,214,0.2),\n             inset 0 0 0 4px rgba(33,31,29,0.946),\n             inset 0 0 0 5px rgba(236,229,214,0.1);\n}\n.panel::after{\n  background:\n    radial-gradient(circle at 0 0,rgba(236,229,214,0.26),transparent 34px),\n    radial-gradient(circle at 100% 100%,rgba(236,229,214,0.22),transparent 38px);\n}\n.rep-cover::before{\n  background:\n    radial-gradient(circle at 0 0,rgba(236,229,214,0.26),transparent 52px),\n    radial-gradient(circle at 100% 0,rgba(236,229,214,0.21),transparent 56px),\n    radial-gradient(circle at 0 100%,rgba(236,229,214,0.19),transparent 48px),\n    radial-gradient(circle at 100% 100%,rgba(236,229,214,0.26),transparent 52px);\n}\n.cv{width:24px;height:24px;opacity:.78;border-width:2px;}\n.login-left::after{\n  background:\n    radial-gradient(circle at 0 0,rgba(236,229,214,0.28),transparent 46px),\n    radial-gradient(circle at 100% 100%,rgba(236,229,214,0.24),transparent 56px);\n}\n\n@media print{\n  .frame-ink{display:none!important;}\n  .login-frame,.panel,.report,.kl-wrap,.mingpan,.rep-cover,.rep-toc,.sum-card,.chartwrap{\n    box-shadow:none!important;\n  }\n}\n\n/* ===== 深色水墨补强 ===== */\nbody{background:#1b1917;color:#ece5d6}" +
   "\n.report,.kl-wrap,.rep-front,.rep-sec{background:#1f1c19}\n.mingpan{background:rgba(236,229,214,.10);border-color:rgba(216,167,85,.45)}\n.mp-cell{background:#211f1d}\n.mp-center{background:\n  radial-gradient(circle at 0 0,rgba(216,167,85,.10),transparent 60px),\n  radial-gradient(circle at 100% 100%,rgba(216,167,85,.10),transparent 60px),\n  #26231f}\n.mp-cell.is-shen{box-shadow:inset 0 0 0 2px rgba(126,163,196,.65)}\n.info-tbl td:first-child,.struct-tbl td:first-child{color:#9a9182}\n.rep-cover{background:linear-gradient(180deg,rgba(216,167,85,.10),transparent)}\n.rep-toc,.pal-block,.hua-block,.path-box,.method-box,.kl-method{background:rgba(236,229,214,.035)}\ntable{background:rgba(236,229,214,.025)}\nth{background:rgba(236,229,214,.055)}\n.sum-card,.kl-tip{background:#26231f}\n.mc-row b{color:#c9c0b0}\n.mp-minor,.mp-foot,.mp-ss{color:#877e6f}\n.rep-sec p.lead{background:rgba(216,167,85,.07);border-left-color:#d8a755}\n.rep-sec p.verdict{background:rgba(216,120,104,.07);border-left-color:#d87868}\n.rep-sec p.disclaimer{background:rgba(216,120,104,.07);border-color:rgba(216,120,104,.35)}\n.cover-seal,.mc-seal{color:#d87868;border-color:#d87868}\n.sec-head h2,.rep-sec h3{color:#ece5d6}\n/* 反相按钮改回「暗底金字」 */\n/* 星河墨框：SVG 内星轨用 SMIL 流动，这里给它一层整体明灭兜底 */\n.frame-ink{animation:starBreath 8s ease-in-out infinite}\n@keyframes starBreath{0%,100%{opacity:.82}50%{opacity:1}}\n.rep-cover{animation:none}\n/* 封面去朱砂装饰：四角角花、砚印、中宫印、分隔红线一律隐去；\n   星河墨框外侧不再套框，::before 四角墨晕与 ::after 底边线也一并去掉 */\n.rep-cover .cv,.rep-cover .cover-seal,.rep-cover .cover-line,.mc-seal{display:none!important}\n.rep-cover::before,.rep-cover::after{display:none!important}\n@media(prefers-reduced-motion:reduce){.frame-ink{animation:none}}\n.kl-ctrl button.on,.seg button.on,.btn-main{background:rgba(216,167,85,.18)!important;\n  color:#ecc887!important;border-color:#d8a755!important}\n.kl-ctrl button:hover,.btn-ghost:hover{color:#ecc887!important}\n/* 去掉嵌入式视图的中间外框：深色映射把墨色边换成米白高透明，过亮 */\n.report,.kl-wrap,.paper-frame,.kl-holder{\n  border:none!important;border-image:none!important;\n  box-shadow:none!important;background:transparent!important}\n.mingpan{\n  border:none!important;border-image:none!important;box-shadow:none!important;\n  background:rgba(236,229,214,.10)!important}\n.mp-cell{border-color:rgba(236,229,214,.14)!important}\n.chartwrap{border:none!important;box-shadow:none!important;background:transparent!important}\n/* 英文导读卷（多语模式下插入） */\n.en-brief-wrap{margin:0 5% 26px}\n.en-brief{border:1px solid rgba(216,167,85,.34);border-radius:10px;\n background:rgba(216,167,85,.05);padding:18px 22px}\n.en-brief h3{font-family:\"Kaiti SC\",\"STKaiti\",serif;font-size:16px;letter-spacing:.14em;\n color:#ecc887;margin:0 0 12px;border:0;padding:0}\n.en-brief table{width:100%;border-collapse:collapse;margin:0;background:transparent}\n.en-brief th{text-align:left;width:34%;font-weight:500;color:#d8a755;background:transparent;\n border-bottom:1px solid rgba(236,229,214,.10);padding:8px;font-size:12.5px}" +
-  "\n.en-brief td{color:#c9c0b0;border-bottom:1px solid rgba(236,229,214,.10);\n padding:8px;font-size:12.5px}\n.en-brief .en-note{color:#9a9182;font-size:12px;line-height:1.9;margin:12px 0 0;\n background:transparent;border:0;padding:0}\n/* 打印：反相回白纸黑字，保证可读性 */\n@media print{\n  body{background:#fff!important;color:#2b2924!important}\n  .report,.kl-wrap,.rep-front,.rep-sec,.mp-cell,.mp-center,table,th,.rep-toc,\n  .pal-block,.hua-block,.path-box,.method-box,.kl-method,.sum-card,.kl-tip{\n    background:#fff!important;color:#2b2924!important;\n    border-color:rgba(43,41,36,.25)!important;box-shadow:none!important}\n  .rep-sec h2,.rep-sec h3,.rep-sec h4,.cover-title,.cover-sub,.mj,.mp-name,\n  .mc-row b,td,th,.mp-aux{color:#2b2924!important}\n  .rep-sec p,.rep-sec p.lead,.rep-sec p.verdict,.rep-sec p.disclaimer{\n    color:#3a352e!important;background:transparent!important;border-left-color:#a8342a!important}\n  .frame-ink,.cv{display:none!important}\n  .rep-foot,.sec-sub,.mp-minor,.mp-foot,.mp-ss,.rs-t{color:#6f685c!important}\n}\n\n/* ---------- 简易报告专用 ---------- */\n.brief-tbl th{color:#d8a755;font-weight:500}\n.brief-tbl td:first-child{color:#e2d9c8;white-space:nowrap}\n.brief-tbl td:nth-child(2){color:#c9c0ae}\n.brief-tbl td:last-child{color:#8d8577;font-size:12.5px}\n.brief-picks{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:20px}\n.brief-pick{border:1px solid rgba(216,167,85,.22);border-radius:8px;padding:14px 16px;\n  background:rgba(216,167,85,.035)}\n.brief-pick h4{font-family:var(--kai);font-size:16px;color:#e2c98f;margin:0 0 8px;\n  letter-spacing:.12em;font-weight:500}\n.brief-pick p.ast{font-family:var(--kai);font-size:14px;color:#d8a755;margin:0 0 6px;line-height:1.7}\n.brief-pick p.dim{font-size:12px;color:#8d8577;margin:0;line-height:1.6}\n@media(max-width:760px){.brief-picks{grid-template-columns:1fr}}\n"
+  "\n.en-brief td{color:#c9c0b0;border-bottom:1px solid rgba(236,229,214,.10);\n padding:8px;font-size:12.5px}\n.en-brief .en-note{color:#9a9182;font-size:12px;line-height:1.9;margin:12px 0 0;\n background:transparent;border:0;padding:0}\n/* 打印：反相回白纸黑字，保证可读性 */\n@media print{\n  body{background:#fff!important;color:#2b2924!important}\n  .report,.kl-wrap,.rep-front,.rep-sec,.mp-cell,.mp-center,table,th,.rep-toc,\n  .pal-block,.hua-block,.path-box,.method-box,.kl-method,.sum-card,.kl-tip{\n    background:#fff!important;color:#2b2924!important;\n    border-color:rgba(43,41,36,.25)!important;box-shadow:none!important}\n  .rep-sec h2,.rep-sec h3,.rep-sec h4,.cover-title,.cover-sub,.mj,.mp-name,\n  .mc-row b,td,th,.mp-aux{color:#2b2924!important}\n  .rep-sec p,.rep-sec p.lead,.rep-sec p.verdict,.rep-sec p.disclaimer{\n    color:#3a352e!important;background:transparent!important;border-left-color:#a8342a!important}\n  .frame-ink,.cv{display:none!important}\n  .rep-foot,.sec-sub,.mp-minor,.mp-foot,.mp-ss,.rs-t{color:#6f685c!important}\n}\n\n/* ---------- 简易报告专用 ---------- */\n.brief-tbl th{color:#d8a755;font-weight:500}\n.brief-tbl td:first-child{color:#e2d9c8;white-space:nowrap}\n.brief-tbl td:nth-child(2){color:#c9c0ae}\n.brief-tbl td:last-child{color:#8d8577;font-size:12.5px}\n.brief-picks{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:20px}\n.brief-pick{border:1px solid rgba(216,167,85,.22);border-radius:8px;padding:14px 16px;\n  background:rgba(216,167,85,.035)}\n.brief-pick h4{font-family:var(--kai);font-size:16px;color:#e2c98f;margin:0 0 8px;\n  letter-spacing:.12em;font-weight:500}\n.brief-pick p.ast{font-family:var(--kai);font-size:14px;color:#d8a755;margin:0 0 6px;line-height:1.7}\n.brief-pick p.dim{font-size:12px;color:#8d8577;margin:0;line-height:1.6}\n@media(max-width:760px){.brief-picks{grid-template-columns:1fr}}\n\n/* ---------- K线波动区间 ---------- */\n.lg-band{background:rgba(150,138,116,.30);border-left:1px solid rgba(150,138,116,.55);border-right:1px solid rgba(150,138,116,.55);width:10px;}\n.tip-band b{color:#d8a755}\n.tip-bandwhy{font-size:10.5px;color:#8d8577;line-height:1.6}\n.band-method{margin-top:26px}\n.band-method h3{color:#e2c98f}\n.band-lead{font-size:13px;color:#bdb4a4;line-height:1.9}\n.band-tbl{width:100%;border-collapse:collapse;margin:12px 0;font-size:12.3px}\n.band-tbl th{background:rgba(216,167,85,.07);color:#d8a755;text-align:left;padding:9px 11px;\n border:1px solid rgba(216,167,85,.2);font-weight:500;width:16%}\n.band-tbl td{padding:9px 11px;border:1px solid rgba(236,229,214,.1);color:#bdb4a4;\n vertical-align:top;line-height:1.85}\n.band-tbl code{background:rgba(216,167,85,.1);color:#d8a755;padding:1px 5px;border-radius:3px;\n font-family:ui-monospace,Consolas,monospace;font-size:11.5px}\n.band-stat{font-size:12px;color:#bdb4a4;margin:8px 0}\n.band-ex{font-size:11.8px;color:#8d8577;line-height:1.85;background:rgba(255,255,255,.02);\n border:1px dashed rgba(236,229,214,.12);border-radius:7px;padding:10px 13px;margin:8px 0}" +
+  "\n.band-ex b{color:#d8a755}\n.band-cfg{margin:18px 0;border:1px solid rgba(216,167,85,.18);border-radius:9px;\n padding:16px 18px;background:rgba(216,167,85,.03)}\n.band-cfg h3{font-family:\"Kaiti SC\",\"STKaiti\",serif;font-size:15px;color:#e2c98f;margin:0 0 12px;\n font-weight:500;letter-spacing:.06em}\n"
   ;
 window.ZW_FRAME_URI =
   "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAwIDcwMCIgcHJlc2VydmVBc3BlY3RSYXRpbz0ibm9uZSI+DQogIDxkZWZzPg0KICAgIDxmaWx0ZXIgaWQ9Imlua2JsdXIiIHg9Ii0zMCUiIHk9Ii0zMCUiIHdpZHRoPSIxNjAlIiBoZWlnaHQ9IjE2MCUiPjxmZUdhdXNzaWFuQmx1ciBzdGREZXZpYXRpb249IjciLz48L2ZpbHRlcj4NCiAgICA8ZmlsdGVyIGlkPSJyb3VnaCIgeD0iLTUlIiB5PSItNSUiIHdpZHRoPSIxMTAlIiBoZWlnaHQ9IjExMCUiPg0KICAgICAgPGZlVHVyYnVsZW5jZSB0eXBlPSJmcmFjdGFsTm9pc2UiIGJhc2VGcmVxdWVuY3k9IjAuMDIyIiBudW1PY3RhdmVzPSIyIiBzZWVkPSI3IiByZXN1bHQ9Im4iLz4NCiAgICAgIDxmZURpc3BsYWNlbWVudE1hcCBpbj0iU291cmNlR3JhcGhpYyIgaW4yPSJuIiBzY2FsZT0iMy4yIiB4Q2hhbm5lbFNlbGVjdG9yPSJSIiB5Q2hhbm5lbFNlbGVjdG9yPSJHIi8+DQogICAgPC9maWx0ZXI+DQogICAgPGZpbHRlciBpZD0ic29mdCI+PGZlR2F1c3NpYW5CbHVyIHN0ZERldmlhdGlvbj0iMjYiLz48L2ZpbHRlcj4NCiAgICA8bGluZWFyR3JhZGllbnQgaWQ9Im1ldGVvciIgeDE9IjAiIHkxPSIwIiB4Mj0iMSIgeTI9IjEiPg0KICAgICAgPHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjZWNjODg3IiBzdG9wLW9wYWNpdHk9IjAiLz4NCiAgICAgIDxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2ZmZjZkZiIgc3RvcC1vcGFjaXR5PSIuODUiLz4NCiAgICA8L2xpbmVhckdyYWRpZW50Pg0KICAgIDxyYWRpYWxHcmFkaWVudCBpZD0ibmVidWxhIj4NCiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzhmYTZjNCIgc3RvcC1vcGFjaXR5PSIuMzAiLz4NCiAgICAgIDxzdG9wIG9mZnNldD0iNTUlIiBzdG9wLWNvbG9yPSIjN2M2ZjllIiBzdG9wLW9wYWNpdHk9Ii4xMiIvPg0KICAgICAgPHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjOGZhNmM0IiBzdG9wLW9wYWNpdHk9IjAiLz4NCiAgICA8L3JhZGlhbEdyYWRpZW50Pg0KICA8L2RlZnM+DQoNCiAgPCEtLSDmmJ/kupHlhYnmmZUgLS0+DQogIDxnIGZpbHRlcj0idXJsKCNzb2Z0KSIgb3BhY2l0eT0iLjU1Ij4NCiAgICA8ZWxsaXBzZSBjeD0iMTUwIiBjeT0iMTIwIiByeD0iMjkwIiByeT0iMTIwIiBmaWxsPSJ1cmwoI25lYnVsYSkiIHRyYW5zZm9ybT0icm90YXRlKC0yMiAxNTAgMTIwKSIvPg0KICAgIDxlbGxpcHNlIGN4PSI4ODAiIGN5PSI2MjAiIHJ4PSIzMDAiIHJ5PSIxMzAiIGZpbGw9InVybCgjbmVidWxhKSIgdHJhbnNmb3JtPSJyb3RhdGUoLTE4IDg4MCA2MjApIi8+DQogICAgPGVsbGlwc2UgY3g9IjUwMCIgY3k9IjM1MCIgcng9IjQyMCIgcnk9IjcwIiBmaWxsPSJ1cmwoI25lYnVsYSkiIG9wYWNpdHk9Ii4zNSIvPg0KICA8L2c+DQoNCiAgPCEtLSDmmJ/msrPloqjmoYblpJbkvqfnoazmoYblt7LljrvpmaTvvJrmiYvnu5jph5Hnur/jgIHlhoXooaznu4bnur/jgIHpo57nmb3mlq3nrJTjgIHlm5vop5LloqjmuI0v5aKo54K55LiA5b6L5LiN55S777yMDQogICAgICAg5Y+q55WZ5LiL5pa55rWB5Yqo5pif6L2o5LiO5pif54K577yM6K6p5pif6L6w55u05o6l5pWj5Zyo5aKo5bqV5LiK77yM5LiN5YaN5aWX5LiA5bGC5qGGIC0tPg0KICA8IS0tIOaYn+i9qO+8muS4gOS4suWFieeCueayv+ahhua1geWKqCAtLT4NCiAgPHBhdGggZD0iTTIyIDI2IEw5NzggMjQgTDk4NiA2NzQgTDE4IDY3NiBaIiBmaWxsPSJub25lIiBzdHJva2U9IiNlY2M4ODciDQogICAgICAgIHN0cm9rZS13aWR0aD0iMi4yIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1kYXNoYXJyYXk9IjMgMzIiIG9wYWNpdHk9Ii44NSI+DQogICAgPGFuaW1hdGUgYXR0cmlidXRlTmFtZT0ic3Ryb2tlLWRhc2hvZmZzZXQiIHZhbHVlcz0iMDstMzUwIiBkdXI9IjE2cyIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiLz4NCiAgPC9wYXRoPg0KICA8cGF0aCBkPSJNMzQgMzggTDk2NiAzNiBMOTc0IDY2MiBMMzAgNjY0IFoiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2NmZDhlOCINCiAgICAgICAgc3Ryb2tlLXdpZHRoPSIxLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWRhc2hhcnJheT0iMSA0NiIgb3BhY2l0eT0iLjU1Ij4NCiAgICA8YW5pbWF0ZSBhdHRyaWJ1dGVOYW1lPSJzdHJva2UtZGFzaG9mZnNldCIgdmFsdWVzPSItNDIwOzAiIGR1cj0iMjZzIiByZXBlYXRDb3VudD" +
@@ -5203,7 +5767,14 @@ window.ZW_FRAME_URI =
   "0iLjg1Ii8+DQogICAgPGNpcmNsZSBjeD0iODc4LjAiIGN5PSI5Ni4wIiByPSIyLjQiIGZpbGw9IiNlY2M4ODciIG9wYWNpdHk9Ii44NSIvPg0KICAgIDxjaXJjbGUgY3g9IjkwNi4wIiBjeT0iNzguMCIgcj0iMi40IiBmaWxsPSIjZWNjODg3IiBvcGFjaXR5PSIuODUiLz4NCiAgICA8Y2lyY2xlIGN4PSI5MzQuMCIgY3k9IjExMi4wIiByPSIyLjQiIGZpbGw9IiNlY2M4ODciIG9wYWNpdHk9Ii44NSIvPg0KICAgIDxwYXRoIGQ9Ik05MDYuMCw1NjAuMCBMOTQwLjAsNTk2LjAgTDkxNC4wLDYzMi4wIEw5NTIuMCw2NTguMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZDhhNzU1IiBzdHJva2Utd2lkdGg9IjEiIG9wYWNpdHk9Ii4zOCIvPg0KICAgIDxjaXJjbGUgY3g9IjkwNi4wIiBjeT0iNTYwLjAiIHI9IjIuNCIgZmlsbD0iI2VjYzg4NyIgb3BhY2l0eT0iLjg1Ii8+DQogICAgPGNpcmNsZSBjeD0iOTQwLjAiIGN5PSI1OTYuMCIgcj0iMi40IiBmaWxsPSIjZWNjODg3IiBvcGFjaXR5PSIuODUiLz4NCiAgICA8Y2lyY2xlIGN4PSI5MTQuMCIgY3k9IjYzMi4wIiByPSIyLjQiIGZpbGw9IiNlY2M4ODciIG9wYWNpdHk9Ii44NSIvPg0KICAgIDxjaXJjbGUgY3g9Ijk1Mi4wIiBjeT0iNjU4LjAiIHI9IjIuNCIgZmlsbD0iI2VjYzg4NyIgb3BhY2l0eT0iLjg1Ii8+DQogICAgPHBhdGggZD0iTTc0LjAsNTY2LjAgTDEwOC4wLDU5Ni4wIEw4Ni4wLDYzMC4wIEwxMjQuMCw2NTQuMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZDhhNzU1IiBzdHJva2Utd2lkdGg9IjEiIG9wYWNpdHk9Ii4zOCIvPg0KICAgIDxjaXJjbGUgY3g9Ijc0LjAiIGN5PSI1NjYuMCIgcj0iMi40IiBmaWxsPSIjZWNjODg3IiBvcGFjaXR5PSIuODUiLz4NCiAgICA8Y2lyY2xlIGN4PSIxMDguMCIgY3k9IjU5Ni4wIiByPSIyLjQiIGZpbGw9IiNlY2M4ODciIG9wYWNpdHk9Ii44NSIvPg0KICAgIDxjaXJjbGUgY3g9Ijg2LjAiIGN5PSI2MzAuMCIgcj0iMi40IiBmaWxsPSIjZWNjODg3IiBvcGFjaXR5PSIuODUiLz4NCiAgICA8Y2lyY2xlIGN4PSIxMjQuMCIgY3k9IjY1NC4wIiByPSIyLjQiIGZpbGw9IiNlY2M4ODciIG9wYWNpdHk9Ii44NSIvPg0KDQogIDwhLS0g5Zub6IqS5Lqu5pifIC0tPg0KICAgIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDkyLjAsNDYuMCkiIGZpbGw9IiNlY2M4ODciPjxwYXRoIGQ9Ik0wLC0xMSBRMS45OCwtMS45OCAxMSwwIFExLjk4LDEuOTggMCwxMSBRLTEuOTgsMS45OCAtMTEsMCBRLTEuOTgsLTEuOTggMCwtMTEgWiIvPjxjaXJjbGUgcj0iMS44IiBmaWxsPSIjZmZmNmRmIi8+PGFuaW1hdGUgYXR0cmlidXRlTmFtZT0ib3BhY2l0eSIgdmFsdWVzPSIuMjI7MTsuMjIiIGR1cj0iMy42cyIgYmVnaW49IjBzIiByZXBlYXRDb3VudD0iaW5kZWZpbml0ZSIvPjwvZz4NCiAgICA8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg5MDYuMCwzOC4wKSIgZmlsbD0iI2VjYzg4NyI+PHBhdGggZD0iTTAsLTkgUTEuNjE5OTk5OTk5OTk5OTk5OSwtMS42MTk5OTk5OTk5OTk5OTk5IDksMCBRMS42MTk5OTk5OTk5OTk5OTk5LDEuNjE5OTk5OTk5OTk5OTk5OSAwLDkgUS0xLjYxOTk5OTk5OTk5OTk5OTksMS42MTk5OTk5OTk5OTk5OTk5IC05LDAgUS0xLjYxOTk5OTk5OTk5OTk5OTksLTEuNjE5OTk5OTk5OTk5OTk5OSAwLC05IFoiLz48Y2lyY2xlIHI9IjEuNCIgZmlsbD0iI2ZmZjZkZiIvPjxhbmltYXRlIGF0dHJpYnV0ZU5hbWU9Im9wYWNpdHkiIHZhbHVlcz0iLjIyOzE7LjIyIiBkdXI9IjQuMnMiIGJlZ2luPSIwLjhzIiByZXBlYXRDb3VudD0iaW5kZWZpbml0ZSIvPjwvZz4NCiAgICA8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSg5NjAuMCwzNTIuMCkiIGZpbGw9IiNlY2M4ODciPjxwYXRoIGQ9Ik0wLC0xMiBRMi4xNiwtMi4xNiAxMiwwIFEyLjE2LDIuMTYgMCwxMiBRLTIuMTYsMi4xNiAtMTIsMCBRLTIuMTYsLTIuMTYgMCwtMTIgWiIvPjxjaXJjbGUgcj0iMS45IiBmaWxsPSIjZmZmNmRmIi8+PGFuaW1hdGUgYXR0cmlidXRlTmFtZT0ib3BhY2l0eSIgdmFsdWVzPSIuMjI7MTsuMjIiIGR1cj0iMy45cyIgYmVnaW49IjEuNnMiIHJlcGVhdENvdW50PSJpbmRlZmluaXRlIi8+PC9nPg0KICAgIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDQ0LjAsNDAyLjApIiBmaWxsPSIjZWNjODg3Ij48cGF0aCBkPSJNMCwtOCBRMS40NCwtMS40NCA4LDAgUTEuNDQsMS40NCAwLDggUS0xLjQ0LDEuNDQgLTgsMCBRLTEuNDQsLTEuNDQgMCwtOCBaIi8+PGNpcmNsZSByPSIxLjMiIGZpbGw9IiNmZmY2ZGYiLz48YW5pbWF0ZSBhdH" +
   "RyaWJ1dGVOYW1lPSJvcGFjaXR5IiB2YWx1ZXM9Ii4yMjsxOy4yMiIgZHVyPSI0LjZzIiBiZWdpbj0iMi40cyIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiLz48L2c+DQogICAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMzE4LjAsNjg2LjApIiBmaWxsPSIjZWNjODg3Ij48cGF0aCBkPSJNMCwtMTAgUTEuNzk5OTk5OTk5OTk5OTk5OCwtMS43OTk5OTk5OTk5OTk5OTk4IDEwLDAgUTEuNzk5OTk5OTk5OTk5OTk5OCwxLjc5OTk5OTk5OTk5OTk5OTggMCwxMCBRLTEuNzk5OTk5OTk5OTk5OTk5OCwxLjc5OTk5OTk5OTk5OTk5OTggLTEwLDAgUS0xLjc5OTk5OTk5OTk5OTk5OTgsLTEuNzk5OTk5OTk5OTk5OTk5OCAwLC0xMCBaIi8+PGNpcmNsZSByPSIxLjYiIGZpbGw9IiNmZmY2ZGYiLz48YW5pbWF0ZSBhdHRyaWJ1dGVOYW1lPSJvcGFjaXR5IiB2YWx1ZXM9Ii4yMjsxOy4yMiIgZHVyPSI0LjFzIiBiZWdpbj0iMS4xcyIgcmVwZWF0Q291bnQ9ImluZGVmaW5pdGUiLz48L2c+DQogICAgPGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoNzQyLjAsMTQuMCkiIGZpbGw9IiNlY2M4ODciPjxwYXRoIGQ9Ik0wLC04IFExLjQ0LC0xLjQ0IDgsMCBRMS40NCwxLjQ0IDAsOCBRLTEuNDQsMS40NCAtOCwwIFEtMS40NCwtMS40NCAwLC04IFoiLz48Y2lyY2xlIHI9IjEuMyIgZmlsbD0iI2ZmZjZkZiIvPjxhbmltYXRlIGF0dHJpYnV0ZU5hbWU9Im9wYWNpdHkiIHZhbHVlcz0iLjIyOzE7LjIyIiBkdXI9IjMuNHMiIGJlZ2luPSIzLjBzIiByZXBlYXRDb3VudD0iaW5kZWZpbml0ZSIvPjwvZz4NCiAgICA8ZyB0cmFuc2Zvcm09InRyYW5zbGF0ZSgxNC4wLDE4MC4wKSIgZmlsbD0iI2VjYzg4NyI+PHBhdGggZD0iTTAsLTcgUTEuMjYsLTEuMjYgNywwIFExLjI2LDEuMjYgMCw3IFEtMS4yNiwxLjI2IC03LDAgUS0xLjI2LC0xLjI2IDAsLTcgWiIvPjxjaXJjbGUgcj0iMS4xIiBmaWxsPSIjZmZmNmRmIi8+PGFuaW1hdGUgYXR0cmlidXRlTmFtZT0ib3BhY2l0eSIgdmFsdWVzPSIuMjI7MTsuMjIiIGR1cj0iNC44cyIgYmVnaW49IjIuMHMiIHJlcGVhdENvdW50PSJpbmRlZmluaXRlIi8+PC9nPg0KICAgIDxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDk4Ni4wLDU4OC4wKSIgZmlsbD0iI2VjYzg4NyI+PHBhdGggZD0iTTAsLTkgUTEuNjE5OTk5OTk5OTk5OTk5OSwtMS42MTk5OTk5OTk5OTk5OTk5IDksMCBRMS42MTk5OTk5OTk5OTk5OTk5LDEuNjE5OTk5OTk5OTk5OTk5OSAwLDkgUS0xLjYxOTk5OTk5OTk5OTk5OTksMS42MTk5OTk5OTk5OTk5OTk5IC05LDAgUS0xLjYxOTk5OTk5OTk5OTk5OTksLTEuNjE5OTk5OTk5OTk5OTk5OSAwLC05IFoiLz48Y2lyY2xlIHI9IjEuNCIgZmlsbD0iI2ZmZjZkZiIvPjxhbmltYXRlIGF0dHJpYnV0ZU5hbWU9Im9wYWNpdHkiIHZhbHVlcz0iLjIyOzE7LjIyIiBkdXI9IjQuNHMiIGJlZ2luPSIwLjRzIiByZXBlYXRDb3VudD0iaW5kZWZpbml0ZSIvPjwvZz4NCg0KICA8IS0tIOa1geaYnyAtLT4NCiAgPGcgb3BhY2l0eT0iLjcyIj4NCiAgICA8cGF0aCBkPSJNMTIwIDE3MiBMMTk2IDIxNCIgc3Ryb2tlPSJ1cmwoI21ldGVvcikiIHN0cm9rZS13aWR0aD0iMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+DQogICAgPGNpcmNsZSBjeD0iMTk2IiBjeT0iMjE0IiByPSIyLjYiIGZpbGw9IiNmZmY2ZGYiLz4NCiAgICA8cGF0aCBkPSJNODEyIDUxMiBMODgwIDU0OCIgc3Ryb2tlPSJ1cmwoI21ldGVvcikiIHN0cm9rZS13aWR0aD0iMS42IiBzdHJva2UtbGluZWNhcD0icm91bmQiIG9wYWNpdHk9Ii42Ii8+DQogICAgPGNpcmNsZSBjeD0iODgwIiBjeT0iNTQ4IiByPSIyIiBmaWxsPSIjZmZmNmRmIi8+DQogIDwvZz4NCg0KICA8IS0tIOWkluWxguWbm+inkuWiqOeCueW3suWOu+mZpO+8jOaYn+ays+S4jeiuvuehrOi+uSAtLT4NCjwvc3ZnPg0K"
   ;
-window.ZW_KLINE_JS   = "/* ============================================================\n   人生 K 线图 · Canvas 渲染器  kline.js\n   数据来自 ZW.buildKline(C)，与深度报告共用同一评分模型\n   ============================================================ */\n(function(){\nvar ZW=window.ZW||{}; window.ZW=ZW;\nfunction E(s){return String(s==null?\"\":s).replace(/&/g,\"&amp;\").replace(/</g,\"&lt;\").replace(/>/g,\"&gt;\");}\nfunction T(s){var I=(window.ZW&&window.ZW.I18N)?window.ZW.I18N:null;return I?I.t(s):String(s);}\nfunction LANG(){return (window.ZW&&window.ZW.I18N)?window.ZW.I18N.get():\"zh-CN\";}\n\nZW.renderKline=function(host,C,data){\n  var DAS_COLOR=[\"#6b7a70\",\"#7d8b6d\",\"#a08b58\",\"#a87654\",\"#856a78\",\"#617488\",\"#8a6e56\",\"#6b7d68\",\"#8f8068\"];\n  var nowYear=new Date().getFullYear();\n  var marks={};\n  var sorted=data.slice().sort(function(a,b){return b.score-a.score;});\n  var topY=sorted.slice(0,10).map(function(r){return r.year;});\n  var lowY=sorted.slice(-10).map(function(r){return r.year;});\n  data.forEach(function(r){\n    if(topY.indexOf(r.year)>=0||lowY.indexOf(r.year)>=0||r.quanYin||r.change)\n      marks[r.year]=[r.level,r.chg>=0?\"up\":\"dn\"];\n  });\n  var markKeys=Object.keys(marks).map(Number).sort(function(a,b){return a-b;});\n\n  var html='<div class=\"kl-wrap\">'+\n   '<div class=\"kl-head\"><div class=\"kl-title\">人生 K 线 · 运势指数</div>'+\n   '<div class=\"kl-sub\">初始值 1.000　·　'+data.length+' 根 K 线（'+data[0].year+'—'+data[data.length-1].year+'）　·　大限分区 · 十年均线 · 关键节点</div></div>'+\n   '<div class=\"kl-ctrl\">'+\n     '<button data-r=\"all\" class=\"on\">全程</button>'+\n     '<button data-r=\"early\">前半生</button>'+\n     '<button data-r=\"now\">当前大限</button>'+\n     '<button data-r=\"near\">近未来</button>'+\n     '<button data-r=\"late\">后半生</button>'+\n     '<span class=\"kl-ctrl-note\">红涨绿跌（A 股习惯）· 悬停查看逐年引动依据</span></div>'+\n   '<div class=\"chartwrap\"><canvas id=\"klcv\"></canvas><div id=\"kltip\" class=\"kl-tip\"></div></div>'+\n   '<div class=\"legend\">'+\n     '<span><i class=\"lg-up\"></i>阳线（收＞开）</span><span><i class=\"lg-dn\"></i>阴线（收＜开）</span>'+\n     '<span><i class=\"lg-base\"></i>基准 1.000</span><span><i class=\"lg-ma\"></i>10 年均线</span>'+\n     '<span><i class=\"lg-das\"></i>八大限分区</span><span><i class=\"lg-mk\"></i>关键节点（加粗）</span></div>'+\n   '<div class=\"kl-nav\"><div class=\"kl-nav-t\">快捷定位</div><div id=\"klcells\"></div></div>'+\n   '<div class=\"kl-tables\"><div><h3>八大限走势</h3><table id=\"kldas\"><thead><tr><th>大限</th><th>年份</th><th>均值</th><th>最低</th><th>最高</th><th>阳线</th></tr></thead><tbody></tbody></table></div>'+\n   '<div><h3>关键节点一览</h3><table id=\"klmk\"><thead><tr><th>年份</th><th>干支</th><th>虚岁</th><th>落宫</th><th>评级</th><th>依据</th></tr></thead><tbody></tbody></table></div></div>'+\n   '<div class=\"kl-method\"><h3>数值从哪里来</h3><p>开盘＝上一年收盘（首年固定 <b>1.000</b>）；收盘＝1＋当年流年分值；最高／最低＝开收两端 ± 振幅。振幅由四化引动烈度、换限、四化全引共同决定，<b>影线越长代表该年变数越大</b>。</p>'+\n   '<p>流年分值＝四化引动分＋落宫分＋大限基调＋叠象加成＋全引／换限修正。与深度报告卷九共用同一模型，故评级与图形不会互相矛盾。完整权重表见报告卷十一。</p>'+\n   '<p class=\"disclaimer\">K 线是「相对上一年」的涨跌，报告评级是「这一年本身」的吉凶，两者不必同向。本图仅供国学研究与娱乐参考，不构成任何决策建议。</p></div>'+\n   '</div>';\n  host.innerHTML=html;\n\n  /* ---- 快捷定位 ---- */\n  var cells=host.querySelector(\"#klcells\");\n  cells.innerHTML=markKeys.map(function(y){\n    return '<a href=\"javascript:void(0)\" data-y=\"'+y+'\">'+y+\"</a>\";\n  }).join(\"\");\n\n  /* ---- 大限统计 ---- */\n  var by={},order=[];\n  data.forEach(function(r){ if(!by[r.daXian+\"·\"+r.dxNo]){by[r.daXian+\"·\"+r.dxNo]=[];order.push(r.daXian+\"·\"+r.dxNo);} by[r.daXian+\"·\"+r.dxNo].push(r); });\n  host.querySelector(\"#kldas tbody\").innerHTML=order.map(function(k){\n    var v=by[k],cl=v.map(function(x){return x.close;}),up=v.filter(function(x){return x.chg>0;}).length;\n    return \"<tr><td><b>\"+E(k.split(\"·\")[0])+\"</b>（第\"+v[0].dxNo+\"限）</td><td>\"+v[0].year+\"-\"+v[v.length-1].year+\"</td>\"+\n      \"<td>\"+(cl.reduce(function(a,b){return a+b;},0)/cl.length).toFixed(3)+\"</td><td>\"+Math.min.apply(null,cl).toFixed(3)+\n      \"</td><td>\"+Math.max.apply(null,cl).toFixed(3)+\"</td><td>\"+up+\"/\"+v.length+\"</td></tr>\";\n  }).join(\"\");\n  host.querySelector(\"#klmk tbody\").innerHTML=markKeys.map(function(y){\n    var r=data.find(function(x){return x.year===y;}); if(!r)return \"\";\n    var why=[];\n    if(r.quanYin)why.push(\"四化全引\"); if(r.change)why.push(\"换限\");\n    if(r.stars>=5)why.push(\"高分年\"); if(r.stars<=1)why.push(\"低谷年\");\n    (r.det||[]).filter(function(d){return d.typ!==\"宫\"&&Math.abs(d.w)>=0.2;}).forEach(function(d){why.push(d.note);});\n    return \"<tr><td><a href=\\\"javascript:void(0)\\\" data-y=\\\"\"+y+\"\\\">\"+y+\"</a></td><td>\"+r.gz+\"</td><td>\"+r.age+\"</td><td>\"+E(r.palace)+\n      \"</td><td>\"+\"★\".repeat(r.stars)+\"</td><td>\"+E(why.slice(0,3).join(\"、\")||\"—\")+\"</td></tr>\";\n  }).join(\"\");\n\n  /* ---- 画布 ---- */\n  var cv=host.querySelector(\"#klcv\"), ctx=cv.getContext(\"2d\"), tip=host.querySelector(\"#kltip\");\n  var rows=data.slice(), PAD={l:58,r:20,t:52,b:60};\n  function resize(){\n    var wrap=host.querySelector(\".chartwrap\");\n    var avail=(wrap&&wrap.clientWidth?wrap.clientWidth:host.clientWidth)-2;\n    var w=Math.max(720,avail), dpr=window.devicePixelRatio||1;\n    cv.style.width=w+\"px\"; cv.style.height=\"430px\";\n    cv.width=Math.round(w*dpr); cv.height=Math.round(430*dpr);\n    ctx.setTransform(dpr,0,0,dpr,0,0);\n    draw();\n  }\n  function draw(){\n    var W=cv.clientWidth||parseInt(cv.style.width,10)||760,H=cv.clientHeight||430,n=rows.length;\n    ctx.clearRect(0,0,W,H);\n    ctx.fillStyle=\"#211f1d\"; ctx.fillRect(0,0,W,H);\n    var plotW=W-PAD.l-PAD.r,plotH=H-PAD.t-PAD.b,step=plotW/n;\n    var lo=Math.min.apply(null,rows.map(function(r){return r.low;})),hi=Math.max.apply(null,rows.map(function(r){return r.high;}));\n    var pad=(hi-lo)*0.08; lo=Math.max(0,lo-pad); hi=hi+pad;\n    function X(i){return PAD.l+step*(i+0.5);}\n    function Y(v){return PAD.t+plotH-(v-lo)/(hi-lo)*plotH;}\n    /* 网格 */\n    ctx.strokeStyle=\"rgba(236,229,214,.15)\";ctx.lineWidth=1;ctx.font='11px \"Kaiti SC\",\"STKaiti\",serif';ctx.fillStyle=\"#9a9182\";\n    for(var k=0;k<=5;k++){\n      var v=lo+(hi-lo)*k/5,y=Y(v);\n      ctx.beginPath();ctx.moveTo(PAD.l,y);ctx.lineTo(W-PAD.r,y);ctx.stroke();\n      ctx.textAlign=\"right\";ctx.fillText(v.toFixed(2),PAD.l-8,y+4);\n    }\n    /* 大限分区 */\n    var seg=[],start=0;\n    for(var i=1;i<=n;i++) if(i===n||rows[i].daXian!==rows[start].daXian){seg.push([start,i]);start=i;}\n    seg.forEach(function(sg,si){\n      var a=sg[0],b=sg[1];\n      ctx.fillStyle=DAS_COLOR[si%DAS_COLOR.length]+\"38\";\n      ctx.fillRect(PAD.l+step*a,PAD.t,step*(b-a),plotH);\n      if(si>0){ctx.strokeStyle=\"#b9ac91\";ctx.setLineDash([3,3]);ctx.beginPath();\n        ctx.moveTo(PAD.l+step*a,PAD.t);ctx.lineTo(PAD.l+step*a,PAD.t+plotH);ctx.stroke();ctx.setLineDash([]);}\n      if(step*(b-a)>54){\n        ctx.fillStyle=DAS_COLOR[si%DAS_COLOR.length];ctx.textAlign=\"center\";\n        ctx.font='600 12px \"Kaiti SC\",\"STKaiti\",serif';\n        var dxLabel = LANG()===\"en\"\n          ? \"Cycle \"+rows[a].dxNo+\" · \"+T(rows[a].daXian)\n          : T(\"第\"+rows[a].dxNo+\"限 \"+rows[a].daXian);\n        ctx.fillText(dxLabel,PAD.l+step*(a+b)/2,PAD.t-24);\n        ctx.fillStyle=\"#9a9284\";ctx.font='10px \"Kaiti SC\",\"STKaiti\",serif';\n        ctx.fillText(rows[a].year+\"-\"+rows[b-1].year,PAD.l+step*(a+b)/2,PAD.t-9);\n      }\n    });\n    /* 基准线 */\n    ctx.strokeStyle=\"#d8a755\";ctx.lineWidth=1.2;ctx.setLineDash([6,4]);\n    ctx.beginPath();ctx.moveTo(PAD.l,Y(1));ctx.lineTo(W-PAD.r,Y(1));ctx.stroke();ctx.setLineDash([]);\n    ctx.fillStyle=\"#d8a755\";ctx.font='10px \"Kaiti SC\",\"STKaiti\",serif';ctx.textAlign=\"left\";ctx.fillText(\"1.000\",PAD.l+4,Y(1)-4);\n    /* 当前年 */\n    var ci=rows.findIndex(function(r){return r.year===nowYear;});\n    if(ci>=0){\n      var x=X(ci);ctx.strokeStyle=\"#d87868\";ctx.lineWidth=1.3;ctx.setLineDash([4,3]);\n      ctx.beginPath();ctx.moveTo(x,PAD.t);ctx.lineTo(x,PAD.t+plotH);ctx.stroke();ctx.setLineDash([]);\n      ctx.fillStyle=\"rgba(33,31,29,0.99)\";ctx.fillRect(x+3,PAD.t+4,58,17);\n      ctx.fillStyle=\"#d87868\";ctx.font='600 11px \"Kaiti SC\",\"STKaiti\",serif';ctx.textAlign=\"left\";\n      ctx.fillText(T(\"今年 \")+nowYear,x+6,PAD.t+16);\n    }\n    /* 均线 */\n    ctx.strokeStyle=\"#7ea3c4\";ctx.lineWidth=1.6;ctx.beginPath();\n    rows.forEach(function(r,i){\n      var s=0,c=0;for(var j=Math.max(0,i-4);j<=Math.min(n-1,i+5);j++){s+=rows[j].close;c++;}\n      var y=Y(s/c); if(i===0)ctx.moveTo(X(i),y);else ctx.lineTo(X(i),y);\n    }); ctx.stroke();\n    /* K 线 */\n    var bw=Math.max(2.5,Math.min(11,step*0.62));\n    rows.forEach(function(r,i){\n      var x=X(i),up=r.close>=r.open,col=up?\"#e0705f\":\"#5fbf8a\",isMk=!!marks[r.year];\n      ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=isMk?1.4:1;\n      ctx.beginPath();ctx.moveTo(x,Y(r.high));ctx.lineTo(x,Y(r.low));ctx.stroke();\n      var yo=Y(r.open),yc=Y(r.close),top=Math.min(yo,yc),hh=Math.max(1.5,Math.abs(yc-yo));\n      ctx.fillRect(x-bw/2,top,bw,hh);\n      if(isMk){\n        var my=PAD.t+plotH+3;\n        ctx.fillStyle=up?\"#e0705f\":\"#5fbf8a\";\n        ctx.beginPath();ctx.moveTo(x,my);ctx.lineTo(x-4,my+7);ctx.lineTo(x+4,my+7);ctx.closePath();ctx.fill();\n      }\n    });\n    /* X 轴年份 */\n    ctx.fillStyle=\"#9a9182\";ctx.font='10px \"Kaiti SC\",\"STKaiti\",serif';ctx.textAlign=\"center\";\n    var every=Math.max(1,Math.ceil(n/12));\n    rows.forEach(function(r,i){if(i%every===0||i===n-1)ctx.fillText(r.year,X(i),PAD.t+plotH+32);});\n    ctx.fillStyle=\"#6f685c\";ctx.font='11px \"Kaiti SC\",\"STKaiti\",serif';\n    ctx.fillText(T(\"虚岁 1 — \"+data.length),W-PAD.r,PAD.t+plotH+48);\n    cv._rows=rows;cv._X=X;cv._step=step;cv._PAD=PAD;cv._plotH=plotH;\n  }\n  /* 悬停 */\n  cv.addEventListener(\"mousemove\",function(ev){\n    if(!cv._rows)return;\n    var rect=cv.getBoundingClientRect(),mx=ev.clientX-rect.left;\n    var i=Math.floor((mx-cv._PAD.l)/cv._step);\n    if(i<0||i>=cv._rows.length){tip.style.display=\"none\";return;}\n    var r=cv._rows[i];\n    var det=(r.det||[]).filter(function(d){return d.typ!==\"宫\";}).map(function(d){\n      return d.typ+d.star+\"→\"+d.to+\" <em>\"+(d.w>0?\"+\":\"\")+d.w.toFixed(2)+\" \"+d.note+\"</em>\";\n    }).join(\"<br>\");\n    tip.innerHTML=\"<div class='tip-h'>\"+r.year+\" 年 \"+r.gz+\"　虚岁 \"+r.age+\"　\"+r.level+\" \"+\"★\".repeat(r.stars)+\"</div>\"+\n      \"<div class='tip-row'>流年落宫 <b>\"+E(r.palace)+\"</b>　大限 第\"+r.dxNo+\"限 \"+E(r.daXian)+\"</div>\"+\n      \"<div class='tip-row'>开 \"+r.open.toFixed(3)+\"　高 \"+r.high.toFixed(3)+\"　低 \"+r.low.toFixed(3)+\"　收 <b>\"+r.close.toFixed(3)+\"</b>　<span style='color:\"+(r.chg>=0?\"#e0705f\":\"#5fbf8a\")+\"'>\"+(r.chg>=0?\"+\":\"\")+r.chg.toFixed(3)+\"</span></div>\"+\n      (r.overlap.length?\"<div class='tip-row'>叠象：\"+E(r.overlap.join(\"、\"))+\"</div>\":\"\")+\n      \"<div class='tip-det'>\"+det+\"</div>\";\n    tip.style.display=\"block\";\n    var tx=Math.min(rect.width-330,Math.max(8,mx+14));\n    tip.style.left=tx+\"px\";tip.style.top=(ev.clientY-rect.top+14)+\"px\";\n  });\n  cv.addEventListener(\"mouseleave\",function(){tip.style.display=\"none\";});\n\n  /* 区间切换 */\n  function setRange(kind){\n    var y0=data[0].year,y1=data[data.length-1].year,a,b;\n    if(kind===\"all\"){a=y0;b=y1;}\n    else if(kind===\"early\"){a=y0;b=y0+41;}\n    else if(kind===\"late\"){a=y0+42;b=y1;}\n    else if(kind===\"near\"){a=nowYear-6;b=nowYear+14;}\n    else{\n      var cur=data.find(function(r){return r.year>=nowYear;})||data[0];\n      var dx=cur.dxNo;var seg=data.filter(function(r){return r.dxNo===dx;});\n      a=seg[0]?seg[0].year:nowYear;b=seg.length?seg[seg.length-1].year:nowYear+9;\n    }\n    rows=data.filter(function(r){return r.year>=a&&r.year<=b;});\n    host.querySelectorAll(\".kl-ctrl button\").forEach(function(btn){btn.classList.toggle(\"on\",btn.dataset.r===kind);});\n    draw();\n  }\n  host.querySelectorAll(\".kl-ctrl button\").forEach(function(btn){\n    btn.addEventListener(\"click\",function(){setRange(btn.dataset.r);});\n  });\n  host.querySelectorAll(\"[data-y]\").forEach(function(a){\n    a.addEventListener(\"click\",function(){\n      var y=Number(a.dataset.y),i=data.findIndex(function(r){return r.year===y;});\n      var a2=Math.max(data[0].year,y-7),b2=Math.min(data[data.length-1].year,y+7);\n      rows=data.filter(function(r){return r.year>=a2&&r.year<=b2;});\n      host.querySelectorAll(\".kl-ctrl button\").forEach(function(x){x.classList.remove(\"on\");});\n      draw();\n      host.querySelector(\".chartwrap\").scrollIntoView({behavior:\"smooth\",block:\"center\"});\n    });\n  });\n  window.addEventListener(\"resize\",function(){resize();});\n  resize();\n  /* 语言切换时重绘 Canvas 手绘文字 */\n  window.__WB_REDRAW_KLINE=function(){try{draw();}catch(e){}};\n};\n\n})();\n";
+window.ZW_KLINE_JS =
+  "/* ============================================================\n   人生 K 线图 · Canvas 渲染器  kline.js\n   数据来自 ZW.buildKline(C)，与深度报告共用同一评分模型\n   ============================================================ */\n(function(){\nvar ZW=window.ZW||{}; window.ZW=ZW;\nfunction E(s){return String(s==null?\"\":s).replace(/&/g,\"&amp;\").replace(/</g,\"&lt;\").replace(/>/g,\"&gt;\");}\nfunction T(s){var I=(window.ZW&&window.ZW.I18N)?window.ZW.I18N:null;return I?I.t(s):String(s);}\nfunction LANG(){return (window.ZW&&window.ZW.I18N)?window.ZW.I18N.get():\"zh-CN\";}\n\nZW.renderKline=function(host,C,data){\n  var DAS_COLOR=[\"#6b7a70\",\"#7d8b6d\",\"#a08b58\",\"#a87654\",\"#856a78\",\"#617488\",\"#8a6e56\",\"#6b7d68\",\"#8f8068\"];\n  var nowYear=new Date().getFullYear();\n  var marks={};\n  var sorted=data.slice().sort(function(a,b){return b.score-a.score;});\n  var topY=sorted.slice(0,10).map(function(r){return r.year;});\n  var lowY=sorted.slice(-10).map(function(r){return r.year;});\n  data.forEach(function(r){\n    if(topY.indexOf(r.year)>=0||lowY.indexOf(r.year)>=0||r.quanYin||r.change)\n      marks[r.year]=[r.level,r.chg>=0?\"up\":\"dn\"];\n  });\n  var markKeys=Object.keys(marks).map(Number).sort(function(a,b){return a-b;});\n\n  var html='<div class=\"kl-wrap\">'+\n   '<div class=\"kl-head\"><div class=\"kl-title\">人生 K 线 · 运势指数</div>'+\n   '<div class=\"kl-sub\">初始值 1.000　·　'+data.length+' 根 K 线（'+data[0].year+'—'+data[data.length-1].year+'）　·　大限分区 · 十年均线 · 关键节点</div></div>'+\n   '<div class=\"kl-ctrl\">'+\n     '<button data-r=\"all\" class=\"on\">全程</button>'+\n     '<button data-r=\"early\">前半生</button>'+\n     '<button data-r=\"now\">当前大限</button>'+\n     '<button data-r=\"near\">近未来</button>'+\n     '<button data-r=\"late\">后半生</button>'+\n     '<span class=\"kl-ctrl-note\">红涨绿跌（A 股习惯）· 悬停查看逐年引动依据</span></div>'+\n   '<div class=\"chartwrap\"><canvas id=\"klcv\"></canvas><div id=\"kltip\" class=\"kl-tip\"></div></div>'+\n   '<div class=\"legend\">'+\n     '<span><i class=\"lg-up\"></i>阳线（收＞开）</span><span><i class=\"lg-dn\"></i>阴线（收＜开）</span>'+\n     '<span><i class=\"lg-base\"></i>基准 1.000</span><span><i class=\"lg-ma\"></i>10 年均线</span>'+\n     '<span><i class=\"lg-das\"></i>八大限分区</span><span><i class=\"lg-mk\"></i>关键节点（加粗）</span>'+\n     '<span><i class=\"lg-band\"></i>波动区间（上下限）</span></div>'+\n   '<div class=\"kl-nav\"><div class=\"kl-nav-t\">快捷定位</div><div id=\"klcells\"></div></div>'+\n   '<div class=\"kl-tables\"><div><h3>八大限走势</h3><table id=\"kldas\"><thead><tr><th>大限</th><th>年份</th><th>均值</th><th>最低</th><th>最高</th><th>阳线</th><th>区间下限</th><th>区间上限</th></tr></thead><tbody></tbody></table></div>'+\n   '<div><h3>关键节点一览</h3><table id=\"klmk\"><thead><tr><th>年份</th><th>干支</th><th>虚岁</th><th>落宫</th><th>评级</th><th>依据</th></tr></thead><tbody></tbody></table></div></div>'+\n   '<div class=\"kl-method\"><h3>数值从哪里来</h3><p>开盘＝上一年收盘（首年固定 <b>1.000</b>）；收盘＝1＋当年流年分值；最高／最低＝开收两端 ± 振幅。振幅由四化引动烈度、换限、四化全引共同决定，<b>影线越长代表该年变数越大</b>。</p>'+\n   '<p>流年分值＝四化引动分＋落宫分＋大限基调＋叠象加成＋全引／换限修正。与深度报告卷九共用同一模型，故评级与图形不会互相矛盾。完整权重表见报告卷十一。</p>'+" +
+  "\n   '<p class=\"disclaimer\">K 线是「相对上一年」的涨跌，报告评级是「这一年本身」的吉凶，两者不必同向。本图仅供国学研究与娱乐参考，不构成任何决策建议。</p></div>'+\n   '<div class=\"kl-method band-method\" id=\"bandMethod\"><h3>波动区间（上下限）取值依据</h3><div id=\"bandMethodBody\"></div></div>'+\n   '</div>';\n  host.innerHTML=html;\n\n/* ---- 波动区间依据说明 ---- */\n  (function(){\n    var bm=host.querySelector('#bandMethodBody');\n    if(!bm) return;\n    var cfg=null;\n    if(ZW.CONFIG){ var g=ZW.CONFIG.group('band'); cfg={}; g.forEach(function(p){cfg[p.key.split('.')[1]]=p.value;}); }\n    if(!cfg) cfg={enabled:true,base:0.050,intensityCoef:0.180,maxWidth:0.450,minWidth:0.025};\n    if(cfg.enabled===false){\n      bm.innerHTML='<p class=\"dim\">波动区间当前已关闭（可在参数设置中开启）。</p>';\n      return;\n    }\n    var sample=data.filter(function(r){return r.band;});\n    var s='';\n    s+='<p class=\"band-lead\">每个年份的 <b>波动区间 [下限, 上限]</b> 表示该年运势指数的可能范围，'+\n       '中心值取该年收盘值，半宽按下列规则计算。区间与影线（high/low）不同：影线是开收盘的极值，'+\n       '区间是<b>对该年本身走势的估计区间</b>。</p>';\n    s+='<table class=\"band-tbl\"><thead><tr><th>环节</th><th>说明</th></tr></thead><tbody>';\n    s+='<tr><td><b>所用数据字段</b></td><td>'+\n       '<code>intensity</code> 该年四化引动烈度（scoreYear 累加各条引动项的 |w|）；'+\n       '<code>score</code> 该年流年分值；<code>center</code>＝1＋score，即区间中心；'+\n       '<code>change</code> 是否换限年；<code>quanYin</code> 是否四化全引年；'+\n       '<code>det[]</code> 各条引动明细（用于列出贡献最大的三项作为依据）。</td></tr>';\n    s+='<tr><td><b>计算逻辑</b></td><td>'+\n       '半宽 raw ＝ 基础宽度 <b>'+cfg.base.toFixed(3)+'</b> ＋ 引动烈度 × 烈度系数 <b>'+cfg.intensityCoef.toFixed(3)+'</b>'+\n       (sample.some(function(r){return r.band&&r.band.addons&&r.band.addons.length;})?\n         ' ＋ 换限年 +0.060 ＋ 四化全引年 +0.100':' ＋ 换限／全引加成')+\n       '。<br>上限 ＝ 中心值 ＋ 半宽；下限 ＝ 中心值 − 半宽。</td></tr>';\n    s+='<tr><td><b>阈值规则</b></td><td>'+\n       '半宽上限 <b>'+cfg.maxWidth.toFixed(3)+'</b>（超限则限幅，防止极端年份区间过宽失去可读性）；'+\n       '半宽下限 <b>'+cfg.minWidth.toFixed(3)+'</b>（保底，表示即使最平静的年份仍有变数）。</td></tr>';\n    s+='<tr><td><b>生效条件</b></td><td>'+\n       '① 参数「显示波动区间」开启；② 该年能算出 intensity 与 center（正常排盘均满足）；'+\n       '③ 限幅与保底只影响半宽，不改中心值；④ 区间不做 0 或 1.000 的硬边界，允许跨过基准线。</td></tr>';\n    s+='</tbody></table>';\n    if(sample.length){\n      var hs=sample.map(function(r){return r.band.half;});\n      var capped=sample.filter(function(r){return r.band.capped;}).length;\n      var floored=sample.filter(function(r){return r.band.floored;}).length;\n      var pick=sample.filter(function(r){return r.band.intensity>0.8;})[0]||sample[0];\n      s+='<p class=\"band-stat\">本盘 '+sample.length+' 年的实际半宽范围 <b>'+\n         Math.min.apply(null,hs).toFixed(3)+' — '+Math.max.apply(null,hs).toFixed(3)+\n         '</b>；触发上限限幅 <b>'+capped+'</b> 年，触发下限保底 <b>'+floored+'</b> 年。</p>';\n      s+='<p class=\"band-ex\"><b>逐年算式示例</b>（以 '+pick.year+' 年为例）：<br>'+E(pick.band.formula)+'</p>';\n    }\n    s+='<p class=\"dim\" style=\"margin-top:8px\">参数可在「运限分析」页的参数设置中调整，调整后区间与本说明同步更新。</p>';\n    bm.innerHTML=s;\n  })();\n\n  /* ---- 快捷定位 ---- */\n  var cells=host.querySelector(\"#klcells\");\n  cells.innerHTML=markKeys.map(function(y){" +
+  "\n    return '<a href=\"javascript:void(0)\" data-y=\"'+y+'\">'+y+\"</a>\";\n  }).join(\"\");\n\n  /* ---- 大限统计 ---- */\n  var by={},order=[];\n  data.forEach(function(r){ if(!by[r.daXian+\"·\"+r.dxNo]){by[r.daXian+\"·\"+r.dxNo]=[];order.push(r.daXian+\"·\"+r.dxNo);} by[r.daXian+\"·\"+r.dxNo].push(r); });\n  host.querySelector(\"#kldas tbody\").innerHTML=order.map(function(k){\n    var v=by[k],cl=v.map(function(x){return x.close;}),up=v.filter(function(x){return x.chg>0;}).length;\n    return \"<tr><td><b>\"+E(k.split(\"·\")[0])+\"</b>（第\"+v[0].dxNo+\"限）</td><td>\"+v[0].year+\"-\"+v[v.length-1].year+\"</td>\"+\n      \"<td>\"+(cl.reduce(function(a,b){return a+b;},0)/cl.length).toFixed(3)+\"</td><td>\"+Math.min.apply(null,cl).toFixed(3)+\n      \"</td><td>\"+Math.max.apply(null,cl).toFixed(3)+\"</td><td>\"+up+\"/\"+v.length+\"</td>\"+\n      \"<td>\"+(v[0].band?Math.min.apply(null,v.map(function(x){return x.band.low;})).toFixed(3):\"—\")+\"</td>\"+\n      \"<td>\"+(v[0].band?Math.max.apply(null,v.map(function(x){return x.band.high;})).toFixed(3):\"—\")+\"</td></tr>\";\n  }).join(\"\");\n  host.querySelector(\"#klmk tbody\").innerHTML=markKeys.map(function(y){\n    var r=data.find(function(x){return x.year===y;}); if(!r)return \"\";\n    var why=[];\n    if(r.quanYin)why.push(\"四化全引\"); if(r.change)why.push(\"换限\");\n    if(r.stars>=5)why.push(\"高分年\"); if(r.stars<=1)why.push(\"低谷年\");\n    (r.det||[]).filter(function(d){return d.typ!==\"宫\"&&Math.abs(d.w)>=0.2;}).forEach(function(d){why.push(d.note);});\n    return \"<tr><td><a href=\\\"javascript:void(0)\\\" data-y=\\\"\"+y+\"\\\">\"+y+\"</a></td><td>\"+r.gz+\"</td><td>\"+r.age+\"</td><td>\"+E(r.palace)+\n      \"</td><td>\"+\"★\".repeat(r.stars)+\"</td><td>\"+E(why.slice(0,3).join(\"、\")||\"—\")+\"</td></tr>\";\n  }).join(\"\");\n\n  /* ---- 画布 ---- */\n  var cv=host.querySelector(\"#klcv\"), ctx=cv.getContext(\"2d\"), tip=host.querySelector(\"#kltip\");\n  var rows=data.slice(), PAD={l:58,r:20,t:52,b:60};\n  function resize(){\n    var wrap=host.querySelector(\".chartwrap\");\n    var avail=(wrap&&wrap.clientWidth?wrap.clientWidth:host.clientWidth)-2;\n    var w=Math.max(720,avail), dpr=window.devicePixelRatio||1;\n    cv.style.width=w+\"px\"; cv.style.height=\"430px\";\n    cv.width=Math.round(w*dpr); cv.height=Math.round(430*dpr);\n    ctx.setTransform(dpr,0,0,dpr,0,0);\n    draw();\n  }\n  function draw(){\n    var W=cv.clientWidth||parseInt(cv.style.width,10)||760,H=cv.clientHeight||430,n=rows.length;\n    ctx.clearRect(0,0,W,H);\n    ctx.fillStyle=\"#211f1d\"; ctx.fillRect(0,0,W,H);\n    var plotW=W-PAD.l-PAD.r,plotH=H-PAD.t-PAD.b,step=plotW/n;\n    var lo=Math.min.apply(null,rows.map(function(r){return r.low;})),hi=Math.max.apply(null,rows.map(function(r){return r.high;}));\n    var pad=(hi-lo)*0.08; lo=Math.max(0,lo-pad); hi=hi+pad;\n    function X(i){return PAD.l+step*(i+0.5);}\n    function Y(v){return PAD.t+plotH-(v-lo)/(hi-lo)*plotH;}\n    /* 网格 */\n    ctx.strokeStyle=\"rgba(236,229,214,.15)\";ctx.lineWidth=1;ctx.font='11px \"Kaiti SC\",\"STKaiti\",serif';ctx.fillStyle=\"#9a9182\";\n    for(var k=0;k<=5;k++){\n      var v=lo+(hi-lo)*k/5,y=Y(v);" +
+  "\n      ctx.beginPath();ctx.moveTo(PAD.l,y);ctx.lineTo(W-PAD.r,y);ctx.stroke();\n      ctx.textAlign=\"right\";ctx.fillText(v.toFixed(2),PAD.l-8,y+4);\n    }\n    /* 大限分区 */\n    var seg=[],start=0;\n    for(var i=1;i<=n;i++) if(i===n||rows[i].daXian!==rows[start].daXian){seg.push([start,i]);start=i;}\n    seg.forEach(function(sg,si){\n      var a=sg[0],b=sg[1];\n      ctx.fillStyle=DAS_COLOR[si%DAS_COLOR.length]+\"38\";\n      ctx.fillRect(PAD.l+step*a,PAD.t,step*(b-a),plotH);\n      if(si>0){ctx.strokeStyle=\"#b9ac91\";ctx.setLineDash([3,3]);ctx.beginPath();\n        ctx.moveTo(PAD.l+step*a,PAD.t);ctx.lineTo(PAD.l+step*a,PAD.t+plotH);ctx.stroke();ctx.setLineDash([]);}\n      if(step*(b-a)>54){\n        ctx.fillStyle=DAS_COLOR[si%DAS_COLOR.length];ctx.textAlign=\"center\";\n        ctx.font='600 12px \"Kaiti SC\",\"STKaiti\",serif';\n        var dxLabel = LANG()===\"en\"\n          ? \"Cycle \"+rows[a].dxNo+\" · \"+T(rows[a].daXian)\n          : T(\"第\"+rows[a].dxNo+\"限 \"+rows[a].daXian);\n        ctx.fillText(dxLabel,PAD.l+step*(a+b)/2,PAD.t-24);\n        ctx.fillStyle=\"#9a9284\";ctx.font='10px \"Kaiti SC\",\"STKaiti\",serif';\n        ctx.fillText(rows[a].year+\"-\"+rows[b-1].year,PAD.l+step*(a+b)/2,PAD.t-9);\n      }\n    });\n    /* 基准线 */\n    ctx.strokeStyle=\"#d8a755\";ctx.lineWidth=1.2;ctx.setLineDash([6,4]);\n    ctx.beginPath();ctx.moveTo(PAD.l,Y(1));ctx.lineTo(W-PAD.r,Y(1));ctx.stroke();ctx.setLineDash([]);\n    ctx.fillStyle=\"#d8a755\";ctx.font='10px \"Kaiti SC\",\"STKaiti\",serif';ctx.textAlign=\"left\";ctx.fillText(\"1.000\",PAD.l+4,Y(1)-4);\n    /* 当前年 */\n    var ci=rows.findIndex(function(r){return r.year===nowYear;});\n    if(ci>=0){\n      var x=X(ci);ctx.strokeStyle=\"#d87868\";ctx.lineWidth=1.3;ctx.setLineDash([4,3]);\n      ctx.beginPath();ctx.moveTo(x,PAD.t);ctx.lineTo(x,PAD.t+plotH);ctx.stroke();ctx.setLineDash([]);\n      ctx.fillStyle=\"rgba(33,31,29,0.99)\";ctx.fillRect(x+3,PAD.t+4,58,17);\n      ctx.fillStyle=\"#d87868\";ctx.font='600 11px \"Kaiti SC\",\"STKaiti\",serif';ctx.textAlign=\"left\";\n      ctx.fillText(T(\"今年 \")+nowYear,x+6,PAD.t+16);\n    }\n    /* 均线 */\n    ctx.strokeStyle=\"#7ea3c4\";ctx.lineWidth=1.6;ctx.beginPath();\n    rows.forEach(function(r,i){\n      var s=0,c=0;for(var j=Math.max(0,i-4);j<=Math.min(n-1,i+5);j++){s+=rows[j].close;c++;}\n      var y=Y(s/c); if(i===0)ctx.moveTo(X(i),y);else ctx.lineTo(X(i),y);\n    }); ctx.stroke();\n    /* K 线 */\n    var bw=Math.max(2.5,Math.min(11,step*0.62));\n    /* 波动区间带：先画（在柱体下方，半透明），再画 K 线实体 */\n    var hasBand = rows.some(function(r){return !!r.band;});\n    if(hasBand){\n      rows.forEach(function(r,i){\n        if(!r.band) return;\n        var x=X(i), y1=Y(r.band.high), y2=Y(r.band.low);\n        var bw2=Math.max(4,Math.min(20,step*0.86));\n        ctx.fillStyle=\"rgba(120,110,92,0.16)\";\n        ctx.fillRect(x-bw2/2,Math.min(y1,y2),bw2,Math.abs(y2-y1));\n        ctx.strokeStyle=\"rgba(150,138,116,0.42)\";\n        ctx.lineWidth=1;\n        ctx.beginPath();ctx.moveTo(x-bw2/2,Math.min(y1,y2));ctx.lineTo(x-bw2/2,Math.max(y1,y2));" +
+  "\n        ctx.moveTo(x+bw2/2,Math.min(y1,y2));ctx.lineTo(x+bw2/2,Math.max(y1,y2));ctx.stroke();\n      });\n    }\n    rows.forEach(function(r,i){\n      var x=X(i),up=r.close>=r.open,col=up?\"#e0705f\":\"#5fbf8a\",isMk=!!marks[r.year];\n      ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=isMk?1.4:1;\n      ctx.beginPath();ctx.moveTo(x,Y(r.high));ctx.lineTo(x,Y(r.low));ctx.stroke();\n      var yo=Y(r.open),yc=Y(r.close),top=Math.min(yo,yc),hh=Math.max(1.5,Math.abs(yc-yo));\n      ctx.fillRect(x-bw/2,top,bw,hh);\n      if(isMk){\n        var my=PAD.t+plotH+3;\n        ctx.fillStyle=up?\"#e0705f\":\"#5fbf8a\";\n        ctx.beginPath();ctx.moveTo(x,my);ctx.lineTo(x-4,my+7);ctx.lineTo(x+4,my+7);ctx.closePath();ctx.fill();\n      }\n    });\n    /* X 轴年份 */\n    ctx.fillStyle=\"#9a9182\";ctx.font='10px \"Kaiti SC\",\"STKaiti\",serif';ctx.textAlign=\"center\";\n    var every=Math.max(1,Math.ceil(n/12));\n    rows.forEach(function(r,i){if(i%every===0||i===n-1)ctx.fillText(r.year,X(i),PAD.t+plotH+32);});\n    ctx.fillStyle=\"#6f685c\";ctx.font='11px \"Kaiti SC\",\"STKaiti\",serif';\n    ctx.fillText(T(\"虚岁 1 — \"+data.length),W-PAD.r,PAD.t+plotH+48);\n    cv._rows=rows;cv._X=X;cv._step=step;cv._PAD=PAD;cv._plotH=plotH;\n  }\n  /* 悬停 */\n  cv.addEventListener(\"mousemove\",function(ev){\n    if(!cv._rows)return;\n    var rect=cv.getBoundingClientRect(),mx=ev.clientX-rect.left;\n    var i=Math.floor((mx-cv._PAD.l)/cv._step);\n    if(i<0||i>=cv._rows.length){tip.style.display=\"none\";return;}\n    var r=cv._rows[i];\n    var det=(r.det||[]).filter(function(d){return d.typ!==\"宫\";}).map(function(d){\n      return d.typ+d.star+\"→\"+d.to+\" <em>\"+(d.w>0?\"+\":\"\")+d.w.toFixed(2)+\" \"+d.note+\"</em>\";\n    }).join(\"<br>\");\n    var bandHtml=\"\";\n    if(r.band){\n      bandHtml=\"<div class='tip-row tip-band'>波动区间 <b>\"+r.band.low.toFixed(3)+\" — \"+r.band.high.toFixed(3)+\"</b>（半宽 \"+r.band.half.toFixed(3)+\"）</div>\"+\n        \"<div class='tip-det tip-bandwhy'>依据：引动烈度 \"+r.band.intensity.toFixed(2)+\n        (r.band.addons&&r.band.addons.length?(\"；\"+r.band.addons.join(\"；\")):\"\")+\n        (r.band.reasons&&r.band.reasons.length?(\"<br>主要引动：\"+E(r.band.reasons.join(\"、\"))):\"\")+\n        \"</div>\";\n    }\n    tip.innerHTML=\"<div class='tip-h'>\"+r.year+\" 年 \"+r.gz+\"　虚岁 \"+r.age+\"　\"+r.level+\" \"+\"★\".repeat(r.stars)+\"</div>\"+\n      \"<div class='tip-row'>流年落宫 <b>\"+E(r.palace)+\"</b>　大限 第\"+r.dxNo+\"限 \"+E(r.daXian)+\"</div>\"+\n      \"<div class='tip-row'>开 \"+r.open.toFixed(3)+\"　高 \"+r.high.toFixed(3)+\"　低 \"+r.low.toFixed(3)+\"　收 <b>\"+r.close.toFixed(3)+\"</b>　<span style='color:\"+(r.chg>=0?\"#e0705f\":\"#5fbf8a\")+\"'>\"+(r.chg>=0?\"+\":\"\")+r.chg.toFixed(3)+\"</span></div>\"+\n      bandHtml+\n      (r.overlap.length?\"<div class='tip-row'>叠象：\"+E(r.overlap.join(\"、\"))+\"</div>\":\"\")+\n      \"<div class='tip-det'>\"+det+\"</div>\";\n    tip.style.display=\"block\";\n    var tx=Math.min(rect.width-330,Math.max(8,mx+14));\n    tip.style.left=tx+\"px\";tip.style.top=(ev.clientY-rect.top+14)+\"px\";\n  });\n  cv.addEventListener(\"mouseleave\",function(){tip.style.display=\"none\";});\n\n  /* 区间切换 */" +
+  "\n  function setRange(kind){\n    var y0=data[0].year,y1=data[data.length-1].year,a,b;\n    if(kind===\"all\"){a=y0;b=y1;}\n    else if(kind===\"early\"){a=y0;b=y0+41;}\n    else if(kind===\"late\"){a=y0+42;b=y1;}\n    else if(kind===\"near\"){a=nowYear-6;b=nowYear+14;}\n    else{\n      var cur=data.find(function(r){return r.year>=nowYear;})||data[0];\n      var dx=cur.dxNo;var seg=data.filter(function(r){return r.dxNo===dx;});\n      a=seg[0]?seg[0].year:nowYear;b=seg.length?seg[seg.length-1].year:nowYear+9;\n    }\n    rows=data.filter(function(r){return r.year>=a&&r.year<=b;});\n    host.querySelectorAll(\".kl-ctrl button\").forEach(function(btn){btn.classList.toggle(\"on\",btn.dataset.r===kind);});\n    draw();\n  }\n  host.querySelectorAll(\".kl-ctrl button\").forEach(function(btn){\n    btn.addEventListener(\"click\",function(){setRange(btn.dataset.r);});\n  });\n  host.querySelectorAll(\"[data-y]\").forEach(function(a){\n    a.addEventListener(\"click\",function(){\n      var y=Number(a.dataset.y),i=data.findIndex(function(r){return r.year===y;});\n      var a2=Math.max(data[0].year,y-7),b2=Math.min(data[data.length-1].year,y+7);\n      rows=data.filter(function(r){return r.year>=a2&&r.year<=b2;});\n      host.querySelectorAll(\".kl-ctrl button\").forEach(function(x){x.classList.remove(\"on\");});\n      draw();\n      host.querySelector(\".chartwrap\").scrollIntoView({behavior:\"smooth\",block:\"center\"});\n    });\n  });\n  window.addEventListener(\"resize\",function(){resize();});\n  resize();\n  /* 语言切换时重绘 Canvas 手绘文字 */\n  window.__WB_REDRAW_KLINE=function(){try{draw();}catch(e){}};\n};\n\n})();\n"
+  ;
 window.ZW_I18N_JS =
   "/* ============================================================\n   多语数据  i18n-data.js  （由 _calc/make_i18n_data.py 生成）\n   zh-CN 原样 / zh-TW 词组+单字转换 / en 短语与词条替换\n   ============================================================ */\n(function(){\nvar ZW=window.ZW=window.ZW||{};\nZW.I18N_DATA={\n  S2T:{\"万\": \"萬\", \"与\": \"與\", \"丑\": \"醜\", \"专\": \"專\", \"业\": \"業\", \"东\": \"東\", \"丢\": \"丟\", \"两\": \"兩\", \"严\": \"嚴\", \"丧\": \"喪\", \"个\": \"個\", \"丰\": \"豐\", \"临\": \"臨\", \"为\": \"爲\", \"举\": \"舉\", \"么\": \"麼\", \"义\": \"義\", \"乐\": \"樂\", \"乔\": \"喬\", \"习\": \"習\", \"乡\": \"鄉\", \"书\": \"書\", \"争\": \"爭\", \"于\": \"於\", \"亏\": \"虧\", \"云\": \"雲\", \"产\": \"產\", \"亩\": \"畝\", \"亲\": \"親\", \"仅\": \"僅\", \"从\": \"從\", \"仓\": \"倉\", \"仪\": \"儀\", \"们\": \"們\", \"价\": \"價\", \"众\": \"衆\", \"优\": \"優\", \"伙\": \"夥\", \"会\": \"會\", \"伟\": \"偉\", \"传\": \"傳\", \"伤\": \"傷\", \"体\": \"體\", \"余\": \"餘\", \"侣\": \"侶\", \"侧\": \"側\", \"侪\": \"儕\", \"债\": \"債\", \"倾\": \"傾\", \"储\": \"儲\", \"兑\": \"兌\", \"关\": \"關\", \"兴\": \"興\", \"养\": \"養\", \"内\": \"內\", \"册\": \"冊\", \"写\": \"寫\", \"军\": \"軍\", \"农\": \"農\", \"冲\": \"衝\", \"决\": \"決\", \"况\": \"況\", \"净\": \"淨\", \"准\": \"準\", \"减\": \"減\", \"凑\": \"湊\", \"几\": \"幾\", \"凤\": \"鳳\", \"凭\": \"憑\", \"凶\": \"兇\", \"击\": \"擊\", \"划\": \"劃\", \"则\": \"則\", \"刚\": \"剛\", \"创\": \"創\", \"删\": \"刪\", \"别\": \"別\", \"剥\": \"剝\", \"剧\": \"劇\", \"办\": \"辦\", \"务\": \"務\", \"动\": \"動\", \"劲\": \"勁\", \"劳\": \"勞\", \"势\": \"勢\", \"勋\": \"勳\", \"区\": \"區\", \"医\": \"醫\", \"华\": \"華\", \"协\": \"協\", \"单\": \"單\", \"占\": \"佔\", \"却\": \"卻\", \"历\": \"歷\", \"压\": \"壓\", \"厘\": \"釐\", \"厦\": \"廈\", \"厨\": \"廚\", \"参\": \"參\", \"双\": \"雙\", \"发\": \"發\", \"变\": \"變\", \"叙\": \"敘\", \"叠\": \"疊\", \"台\": \"臺\", \"号\": \"號\", \"吃\": \"喫\", \"后\": \"後\", \"吗\": \"嗎\", \"听\": \"聽\", \"启\": \"啓\", \"吴\": \"吳\", \"员\": \"員\", \"咨\": \"諮\", \"咸\": \"鹹\", \"响\": \"響\", \"团\": \"團\", \"围\": \"圍\", \"国\": \"國\", \"图\": \"圖\", \"场\": \"場\", \"坏\": \"壞\", \"块\": \"塊\", \"坚\": \"堅\", \"坛\": \"壇\", \"声\": \"聲\", \"处\": \"處\", \"备\": \"備\", \"复\": \"復\", \"头\": \"頭\", \"夸\": \"誇\", \"夹\": \"夾\", \"奖\": \"獎\", \"妇\": \"婦\", \"娇\": \"嬌\", \"娱\": \"娛\", \"学\": \"學\", \"宁\": \"寧\", \"宝\": \"寶\", \"实\": \"實\", \"审\": \"審\", \"宫\": \"宮\", \"对\": \"對\", \"导\": \"導\", \"寿\": \"壽\", \"将\": \"將\", \"尔\": \"爾\", \"尽\": \"盡\", \"层\": \"層\", \"属\": \"屬\", \"岁\": \"歲\", \"岗\": \"崗\", \"峰\": \"峯\", \"师\": \"師\", \"带\": \"帶\", \"帮\": \"幫\", \"干\": \"幹\", \"并\": \"並\", \"广\": \"廣\", \"庄\": \"莊\", \"库\": \"庫\", \"应\": \"應\", \"庙\": \"廟\", \"开\": \"開\", \"异\": \"異\", \"张\": \"張\", \"弹\": \"彈\", \"强\": \"強\", \"归\": \"歸\", \"当\": \"當\", \"录\": \"錄\", \"征\": \"徵\", \"径\": \"徑\", \"忧\": \"憂\", \"怀\": \"懷\", \"态\": \"態\", \"总\": \"總\", \"恋\": \"戀\", \"恒\": \"恆\", \"悬\": \"懸\", \"惫\": \"憊\", \"惯\": \"慣\", \"懒\": \"懶\", \"战\": \"戰\", \"户\": \"戶\", \"托\": \"託\", \"执\": \"執\", \"扩\": \"擴\", \"扫\": \"掃\", \"扬\": \"揚\", \"抢\": \"搶\", \"护\": \"護\", \"报\": \"報\", \"担\": \"擔\", \"拢\": \"攏\", \"拧\": \"擰\", \"择\": \"擇\", \"挂\": \"掛\", \"挡\": \"擋\", \"挤\": \"擠\", \"挥\": \"揮\", \"损\": \"損\", \"换\": \"換\", \"据\": \"據\", \"掺\": \"摻\", \"携\": \"攜\", \"摆\": \"擺\", \"摇\": \"搖\", \"摊\": \"攤\", \"撑\": \"撐\", \"敛\": \"斂\", \"数\": \"數\", \"斗\": \"鬥\", \"断\": \"斷\", \"无\": \"無\", \"旧\": \"舊\", \"时\": \"時\", \"显\": \"顯\", \"晕\": \"暈\", \"暂\": \"暫\", \"术\": \"術\", \"机\": \"機\", \"杀\": \"殺\", \"杂\": \"雜\", \"权\": \"權\", \"杠\": \"槓\", \"条\": \"條\", \"来\": \"來\", \"杨\": \"楊\", \"极\": \"極\", \"构\": \"構\", \"标\": \"標\", \"栏\": \"欄\", \"样\": \"樣\", \"档\": \"檔\", \"检\": \"檢\", \"横\": \"橫\", \"残\": \"殘\", \"气\": \"氣\", \"汇\": \"匯\", \"沟\": \"溝\", \"没\": \"沒\", \"泼\": \"潑\", \"泽\": \"澤\", \"洁\": \"潔\", \"浅\": \"淺\", \"测\": \"測\", \"济\": \"濟\", \"浏\": \"瀏\", \"浓\": \"濃\", \"润\": \"潤\", \"涨\": \"漲\", \"淀\": \"澱\", \"渍\": \"漬\", \"渐\": \"漸\", \"温\": \"溫\", \"滞\": \"滯\", \"满\": \"滿\", \"潜\": \"潛\", \"灭\": \"滅\", \"灯\": \"燈\", \"灵\": \"靈\", \"灶\": \"竈\", \"灾\": \"災\", \"点\": \"點\", \"烦\": \"煩\", \"热\": \"熱\", \"爱\": \"愛\", \"牵\": \"牽\", \"状\": \"狀\", \"犹\":" +
   " \"猶\", \"独\": \"獨\", \"猪\": \"豬\", \"献\": \"獻\", \"环\": \"環\", \"现\": \"現\", \"电\": \"電\", \"画\": \"畫\", \"畅\": \"暢\", \"疗\": \"療\", \"监\": \"監\", \"盖\": \"蓋\", \"盘\": \"盤\", \"码\": \"碼\", \"砚\": \"硯\", \"砺\": \"礪\", \"础\": \"礎\", \"确\": \"確\", \"礼\": \"禮\", \"祸\": \"禍\", \"禄\": \"祿\", \"离\": \"離\", \"种\": \"種\", \"秘\": \"祕\", \"积\": \"積\", \"称\": \"稱\", \"稳\": \"穩\", \"穷\": \"窮\", \"竖\": \"豎\", \"竞\": \"競\", \"笔\": \"筆\", \"筑\": \"築\", \"筛\": \"篩\", \"筹\": \"籌\", \"签\": \"籤\", \"简\": \"簡\", \"类\": \"類\", \"紧\": \"緊\", \"纠\": \"糾\", \"红\": \"紅\", \"约\": \"約\", \"级\": \"級\", \"纪\": \"紀\", \"纯\": \"純\", \"纲\": \"綱\", \"纳\": \"納\", \"纷\": \"紛\", \"纸\": \"紙\", \"纹\": \"紋\", \"线\": \"線\", \"练\": \"練\", \"组\": \"組\", \"细\": \"細\", \"织\": \"織\", \"终\": \"終\", \"经\": \"經\", \"绑\": \"綁\", \"结\": \"結\", \"绘\": \"繪\", \"给\": \"給\", \"绛\": \"絳\", \"络\": \"絡\", \"绝\": \"絕\", \"统\": \"統\", \"继\": \"繼\", \"绩\": \"績\", \"绪\": \"緒\", \"续\": \"續\", \"维\": \"維\", \"绷\": \"繃\", \"综\": \"綜\", \"绿\": \"綠\", \"缀\": \"綴\", \"缓\": \"緩\", \"缕\": \"縷\", \"编\": \"編\", \"缘\": \"緣\", \"缠\": \"纏\", \"缩\": \"縮\", \"网\": \"網\", \"罗\": \"羅\", \"群\": \"羣\", \"职\": \"職\", \"联\": \"聯\", \"聪\": \"聰\", \"胆\": \"膽\", \"胜\": \"勝\", \"胧\": \"朧\", \"脉\": \"脈\", \"脑\": \"腦\", \"脚\": \"腳\", \"腊\": \"臘\", \"腻\": \"膩\", \"腾\": \"騰\", \"艳\": \"豔\", \"艺\": \"藝\", \"节\": \"節\", \"苏\": \"蘇\", \"苹\": \"蘋\", \"范\": \"範\", \"荫\": \"蔭\", \"获\": \"獲\", \"营\": \"營\", \"蓝\": \"藍\", \"虑\": \"慮\", \"虚\": \"虛\", \"虽\": \"雖\", \"补\": \"補\", \"衬\": \"襯\", \"装\": \"裝\", \"见\": \"見\", \"观\": \"觀\", \"规\": \"規\", \"视\": \"視\", \"览\": \"覽\", \"觉\": \"覺\", \"触\": \"觸\", \"计\": \"計\", \"订\": \"訂\", \"认\": \"認\", \"让\": \"讓\", \"议\": \"議\", \"记\": \"記\", \"讲\": \"講\", \"论\": \"論\", \"设\": \"設\", \"访\": \"訪\", \"诀\": \"訣\", \"证\": \"證\", \"评\": \"評\", \"识\": \"識\", \"诊\": \"診\", \"词\": \"詞\", \"译\": \"譯\", \"试\": \"試\", \"诗\": \"詩\", \"诚\": \"誠\", \"话\": \"話\", \"询\": \"詢\", \"该\": \"該\", \"详\": \"詳\", \"语\": \"語\", \"误\": \"誤\", \"诰\": \"誥\", \"说\": \"說\", \"请\": \"請\", \"诸\": \"諸\", \"诺\": \"諾\", \"读\": \"讀\", \"课\": \"課\", \"谁\": \"誰\", \"调\": \"調\", \"谅\": \"諒\", \"谈\": \"談\", \"谋\": \"謀\", \"谛\": \"諦\", \"谢\": \"謝\", \"谨\": \"謹\", \"贝\": \"貝\", \"贞\": \"貞\", \"负\": \"負\", \"财\": \"財\", \"责\": \"責\", \"败\": \"敗\", \"账\": \"賬\", \"质\": \"質\", \"贪\": \"貪\", \"贯\": \"貫\", \"贴\": \"貼\", \"贵\": \"貴\", \"费\": \"費\", \"资\": \"資\", \"赋\": \"賦\", \"赌\": \"賭\", \"赖\": \"賴\", \"赚\": \"賺\", \"轨\": \"軌\", \"转\": \"轉\", \"轮\": \"輪\", \"软\": \"軟\", \"轴\": \"軸\", \"轻\": \"輕\", \"载\": \"載\", \"较\": \"較\", \"辅\": \"輔\", \"辈\": \"輩\", \"辉\": \"輝\", \"辍\": \"輟\", \"辑\": \"輯\", \"输\": \"輸\", \"辞\": \"辭\", \"辩\": \"辯\", \"边\": \"邊\", \"达\": \"達\", \"迁\": \"遷\", \"过\": \"過\", \"运\": \"運\", \"还\": \"還\", \"这\": \"這\", \"进\": \"進\", \"远\": \"遠\", \"连\": \"連\", \"迹\": \"跡\", \"适\": \"適\", \"选\": \"選\", \"逻\": \"邏\", \"邓\": \"鄧\", \"邮\": \"郵\", \"郁\": \"鬱\", \"采\": \"採\", \"释\": \"釋\", \"里\": \"裏\", \"鉴\": \"鑑\", \"针\": \"針\", \"钝\": \"鈍\", \"钟\": \"鍾\", \"钦\": \"欽\", \"钮\": \"鈕\", \"钱\": \"錢\", \"钺\": \"鉞\", \"铃\": \"鈴\", \"银\": \"銀\", \"铺\": \"鋪\", \"链\": \"鏈\", \"销\": \"銷\", \"锁\": \"鎖\", \"锐\": \"銳\", \"错\": \"錯\", \"锡\": \"錫\", \"键\": \"鍵\", \"长\": \"長\", \"门\": \"門\", \"闭\": \"閉\", \"问\": \"問\", \"闰\": \"閏\", \"间\": \"間\", \"闻\": \"聞\", \"阀\": \"閥\", \"阁\": \"閣\", \"阅\": \"閱\", \"阈\": \"閾\", \"阔\": \"闊\", \"阙\": \"闕\", \"队\": \"隊\", \"阳\": \"陽\", \"阴\": \"陰\", \"阵\": \"陣\", \"阶\": \"階\", \"际\": \"際\", \"陆\": \"陸\", \"陈\": \"陳\", \"险\": \"險\", \"随\": \"隨\", \"隐\": \"隱\", \"难\": \"難\", \"静\": \"靜\", \"韧\": \"韌\", \"页\": \"頁\", \"顶\": \"頂\", \"项\": \"項\", \"顺\": \"順\", \"须\": \"須\", \"顾\": \"顧\", \"顿\": \"頓\", \"预\": \"預\", \"领\": \"領\", \"频\": \"頻\", \"颖\": \"穎\", \"颗\": \"顆\", \"题\": \"題\", \"额\": \"額\", \"风\": \"風\", \"飞\": \"飛\", \"饭\": \"飯\", \"饮\": \"飲\", \"饰\": \"飾\", \"马\": \"馬\", \"驿\": \"驛\", \"验\": \"驗\", \"骤\": \"驟\", \"鲜\": \"鮮\", \"鸡\": \"雞\", \"鸾\": \"鸞\", \"齐\": \"齊\", \"龄\": \"齡\", \"龙\": \"龍\"}," +
@@ -5351,8 +5922,45 @@ W.renderYun=function(host,C,kline){
   var html='<div class="yun-stat">'+st.map(function(x){
     return '<div class="ys"><div class="ys-t">'+x[0]+'</div><div class="ys-v">'+x[1]+'</div>'+
       '<div class="ys-t">'+E(x[2])+'</div></div>';
-  }).join("")+'</div><div class="kl-holder" id="klHost"></div>';
+  }).join("")+'</div>';
+  /* 波动区间参数面板 */
+  if(ZW.CONFIG){
+    html+='<div class="band-cfg"><h3>波动区间参数 <span class="dim">调整后重新生成 K 线</span></h3><div class="samp-grid">';
+    ZW.CONFIG.group('band').forEach(function(p){
+      html+='<label class="samp-item"><span class="sl">'+E(p.label)+'</span>';
+      if(p.type==='bool'){
+        html+='<select data-cfg="'+p.key+'"><option value="true"'+(p.value?' selected':'')+'>开启</option>'+
+               '<option value="false"'+(p.value?'':' selected')+'>关闭</option></select>';
+      } else {
+        html+='<input type="number" data-cfg="'+p.key+'" value="'+p.value+'"'+
+          (p.min!==undefined?' min="'+p.min+'"':'')+(p.max!==undefined?' max="'+p.max+'"':'')+
+          (p.step!==undefined?' step="'+p.step+'"':'')+'>';
+      }
+      html+='<span class="sd">'+E(p.desc)+'</span></label>';
+    });
+    html+='</div><div class="samp-actions"><button class="btn-white" id="bandApply">应用并重算</button>'+
+      '<button class="btn-ghost" id="bandReset">恢复默认</button></div></div>';
+  }
+  html+='<div class="kl-holder" id="klHost"></div>';
   host.innerHTML=html;
+  /* 参数应用 */
+  var ba=host.querySelector('#bandApply');
+  if(ba) ba.onclick=function(){
+    var ins=host.querySelectorAll('[data-cfg]');
+    for(var i=0;i<ins.length;i++){
+      var el=ins[i], k=el.dataset.cfg;
+      var v=(el.tagName==='SELECT') ? (el.value==='true') : Number(el.value);
+      ZW.CONFIG.set(k, ZW.CONFIG.validate(k,v));
+    }
+    if(window.__WB_RECALC_KLINE) window.__WB_RECALC_KLINE();
+    if(window.__WB_TOAST) window.__WB_TOAST('已按新参数重算 K 线');
+  };
+  var br=host.querySelector('#bandReset');
+  if(br) br.onclick=function(){
+    ZW.CONFIG.reset();
+    if(window.__WB_RECALC_KLINE) window.__WB_RECALC_KLINE();
+    if(window.__WB_TOAST) window.__WB_TOAST('已恢复默认参数');
+  };
   var data=JSON.stringify(kline).replace(/<\/script/gi,'<\\/script');
   var scripts='<scr'+'ipt>window.ZW=window.ZW||{};<\/scr'+'ipt>'+
               '<scr'+'ipt>'+window.ZW_KLINE_JS+'<\/scr'+'ipt>'+
@@ -5533,13 +6141,62 @@ W.renderSimilar=function(host,C){
   if(!window.ZW || !ZW.SIM){ host.innerHTML='<div class="form-err">同类型检索模块未加载</div>'; return; }
   var t0=Date.now();
   var R;
-  try { R = ZW.SIM.analyze(C); }
+  /* 抽样参数来自配置中心；用户改动后重跑 */
+  var sOpts = (ZW.CONFIG && ZW.CONFIG.samplingOpts) ? ZW.CONFIG.samplingOpts() : {};
+  try { R = ZW.SIM.analyze(C, sOpts); }
   catch(err){
     host.innerHTML='<div class="form-err">检索失败：'+(err&&err.message?err.message:err)+'</div>';
     return;
   }
   var ms = Date.now()-t0;
   var html='';
+
+  /* --- 类型判定（五个维度） --- */
+  if(R.type && ZW.TYPE){
+    html += '<div class="sim-block type-panel"><h3>类型判定 <span class="dim">五个维度 · 可按任一维度筛选与归类</span></h3>';
+    html += '<table class="sim-tbl type-tbl"><thead><tr><th>维度</th><th>你的取值</th><th>判定说明</th></tr></thead><tbody>';
+    ZW.TYPE.DIMS.forEach(function(d){
+      var v=R.type[d.key];
+      html += '<tr><td><b>'+E(d.name)+'</b><br><span class="dim" style="font-size:10.5px">'+E(d.key)+'</span></td>'+
+        '<td><b class="type-val">'+E(v.label)+'</b>'+
+        (v.detail?'<div class="dim" style="font-size:11px;margin-top:3px">'+E(v.detail.desc)+'</div>':'')+'</td>'+
+        '<td class="dim">'+E(d.desc)+'</td></tr>';
+    });
+    html += '</tbody></table></div>';
+  }
+
+  /* --- 抽样配置 --- */
+  if(ZW.CONFIG){
+    html += '<div class="sim-block samp-panel"><h3>跨年抽样配置 <span class="dim">改参数后需点「重新检索」</span></h3>';
+    html += '<div class="samp-grid">';
+    ZW.CONFIG.group('sample').forEach(function(p){
+      html += '<label class="samp-item" title="'+E(p.desc)+'"><span class="sl">'+E(p.label)+'</span>';
+      if(p.type==='enum'){
+        html += '<select data-cfg="'+p.key+'">'+p.options.map(function(o){
+          return '<option value="'+E(o.v)+'"'+(o.v===p.value?' selected':'')+'>'+E(o.label)+'</option>';}).join('')+'</select>';
+      } else {
+        html += '<input type="number" data-cfg="'+p.key+'" value="'+p.value+'"'+
+          (p.min!==undefined?' min="'+p.min+'"':'')+(p.max!==undefined?' max="'+p.max+'"':'')+
+          (p.step!==undefined?' step="'+p.step+'"':'')+'>';
+      }
+      if(p.unit) html += '<span class="su">'+E(p.unit)+'</span>';
+      html += '<span class="sd">'+E(p.desc).replace(/\n/g,'<br>')+'</span></label>';
+    });
+    html += '</div>';
+    html += '<div class="samp-actions"><button class="btn-white" id="sampRun">按当前参数重新检索</button>'+
+      '<button class="btn-ghost" id="sampReset">恢复默认</button></div>';
+    if(R.sampling){
+      var sp=R.sampling;
+      html += '<div class="samp-report"><b>本次抽样说明</b>：策略 <b>'+E(sp.strategyLabel)+'</b>；'+
+        '年份区间 '+sp.y0+'—'+sp.y1+'（'+sp.totalYears+' 年）；'+
+        '抽样数量上限 '+sp.maxScan.toLocaleString()+' 盘，每年配额 '+sp.perYear+' 盘；'+
+        '日期间隔 '+sp.dayStep+' 天'+(sp.strategy==='random'?('，随机种子 '+sp.seed):'')+'；'+
+        '实际排算 '+sp.scanned.toLocaleString()+' 盘，命中 '+sp.hitCount+' 个同构盘；'+
+        '样本来源年份 '+sp.yearMin+'—'+sp.yearMax+'，覆盖 '+sp.yearCoverage+' 个年份'+
+        (sp.yearCoverage<sp.totalYears?'（未覆盖全部年份，属抽样稀疏所致）':'')+'。</div>';
+    }
+    html += '</div>';
+  }
 
   /* --- 结构画像 --- */
   html += '<div class="sim-profile"><h3>你的结构指纹</h3><table class="sim-tbl"><tbody>';
@@ -5568,9 +6225,11 @@ W.renderSimilar=function(host,C){
   html += '</div>';
 
   /* --- 跨年同构 --- */
-  html += '<div class="sim-block"><h3>跨年同构 <span class="dim">'+R.crossYear.length+' 个 · 1900–2099</span></h3>';
+  var spInfo=R.sampling;
+  html += '<div class="sim-block"><h3>跨年同构 <span class="dim">'+R.crossYear.length+' 个'+
+    (spInfo?(' · '+spInfo.y0+'–'+spInfo.y1+' · '+spInfo.strategyLabel):'')+'</span></h3>';
   if(!R.crossYear.length){
-    html += '<p class="dim">两百年内未检索到骨架相同的盘（受扫描抽样限制，极罕见结构可能出现漏检）。</p>';
+    html += '<p class="dim">该年份区间内未检索到骨架相同的盘（受抽样密度限制，极罕见结构可能出现漏检；可提高抽样数量或改用随机抽样复检）。</p>';
   } else {
     var ys={}; R.crossYear.forEach(function(x){ ys[x.solar[0]]=1; });
     var yk=Object.keys(ys).sort(function(a,b){return a-b;});
@@ -5580,8 +6239,20 @@ W.renderSimilar=function(host,C){
     html += '<table class="sim-tbl"><thead><tr><th>公历</th><th>时辰</th><th>年柱</th><th>农历</th><th>五行局</th><th>匹配度</th><th>总分</th><th>分层</th></tr></thead><tbody>';
     R.crossYear.slice(0,24).forEach(function(x){ html += simRow(x); });
     html += '</tbody></table>';
+    if(R.crossYear.length>24) html += '<p class="dim">仅显示相似度前 24 个，共 '+R.crossYear.length+' 个。</p>';
   }
   html += '</div>';
+
+  /* --- 类型归类（按维度分组） --- */
+  if(ZW.TYPE && R.crossYear.length){
+    var pool = R.crossYear.map(function(x){ return {chart:x.chart, sim:x.sim, year:x.solar[0]}; });
+    html += '<div class="sim-block type-group-block"><h3>类型归类 <span class="dim">'+pool.length+' 个跨年同构样本 · 按维度分组</span></h3>';
+    html += '<div class="tg-dim-tabs" id="tgTabs">';
+    ZW.TYPE.DIMS.forEach(function(d,i){
+      html += '<button data-dim="'+d.key+'" class="'+(i===0?'on':'')+'">'+E(d.name)+'</button>';
+    });
+    html += '</div><div id="tgOut"></div></div>';
+  }
 
   /* --- 名人对照 --- */
   html += '<div class="sim-block"><h3>名人命盘对照 <span class="dim">'+R.celebs.length+' 位可排盘人物</span></h3>';
@@ -5610,10 +6281,77 @@ W.renderSimilar=function(host,C){
   }
   html += '</div>';
 
-  html += '<div class="sim-foot"><span>检索耗时 '+ms+' ms · 同年扫描 '+R.sameYearScanned+' 盘 · 跨年抽样 9 万盘</span>'+
+  html += '<div class="sim-foot"><span>检索耗时 '+ms+' ms · 同年扫描 '+R.sameYearScanned.toLocaleString()+' 盘 · 跨年抽样 '+
+    (spInfo?spInfo.scanned.toLocaleString():'—')+' 盘'+
+    (spInfo?(' · '+spInfo.strategyLabel+' · '+spInfo.y0+'–'+spInfo.y1):'')+'</span>'+
     '<span class="dim">相似度阈值依据：120 个随机盘两两比对（7140 对）的真实分布，0–20 分占 65% 为陌生人典型水平，48 分以上为显著相似，88 分以上为几乎同构。</span></div>';
 
   host.innerHTML = html;
+
+  /* ---- 抽样配置：保存 + 重跑 ---- */
+  var sampRun=host.querySelector('#sampRun');
+  if(sampRun) sampRun.onclick=function(){
+    var inputs=host.querySelectorAll('[data-cfg]');
+    for(var i=0;i<inputs.length;i++){
+      var el=inputs[i], k=el.dataset.cfg;
+      var v = (el.tagName==='SELECT') ? el.value : Number(el.value);
+      ZW.CONFIG.set(k, ZW.CONFIG.validate(k, v));
+    }
+    W.renderSimilar(host,C);
+    if(window.__WB_TOAST) window.__WB_TOAST('已按新参数重新检索');
+  };
+  var sampReset=host.querySelector('#sampReset');
+  if(sampReset) sampReset.onclick=function(){
+    ZW.CONFIG.reset();
+    W.renderSimilar(host,C);
+    if(window.__WB_TOAST) window.__WB_TOAST('已恢复默认参数并重新检索');
+  };
+
+  /* ---- 类型归类：切换维度 ---- */
+  var tgTabs=host.querySelector('#tgTabs'), tgOut=host.querySelector('#tgOut');
+  if(tgTabs && tgOut && ZW.TYPE && R.crossYear.length){
+    var pool=R.crossYear.map(function(x){ return {chart:x.chart, sim:x.sim, year:x.solar[0]}; });
+    function drawGroups(dimKey){
+      var dim=null;
+      for(var i=0;i<ZW.TYPE.DIMS.length;i++) if(ZW.TYPE.DIMS[i].key===dimKey) dim=ZW.TYPE.DIMS[i];
+      if(!dim) return;
+      var groups=ZW.TYPE.groupBy(pool, dimKey);
+      var myLabel=dim.get(C);
+      var h='<p class="sim-lead">按 <b>'+E(dim.name)+'</b> 归类：'+E(dim.desc)+'</p>';
+      h+='<table class="sim-tbl tg-tbl"><thead><tr><th>类型</th><th>样本数</th><th>占比</th>'+
+         '<th>组内主要四化组合</th><th>年份分布</th><th>与你的关系</th></tr></thead><tbody>';
+      groups.forEach(function(g){
+        var yrs={}; g.items.forEach(function(it){ yrs[it.year]=1; });
+        var yk=Object.keys(yrs).sort(function(a,b){return a-b;});
+        var ytxt = yk.length>6 ? (yk.slice(0,6).join('、')+' … 共 '+yk.length+' 年')
+                               : (yk.join('、')||'—');
+        var rel = g.label===myLabel ? '<b class="tg-same">与你同型</b>' : '<span class="dim">异型</span>';
+        var pct=(g.count/pool.length*100).toFixed(1);
+        h+='<tr'+(g.label===myLabel?' class="tg-hi"':'')+'><td><b>'+E(g.label)+'</b></td>'+
+           '<td>'+g.count+'</td><td>'+pct+'%</td>'+
+           '<td class="dim">'+E(g.topCombo)+(g.subCount?('（次常见 '+g.subCount+' 例）'):'')+'</td>'+
+           '<td class="dim">'+E(ytxt)+'</td><td>'+rel+'</td></tr>';
+      });
+      h+='</tbody></table>';
+      /* 组内特征差异：取最大组，展示其内部四化组合的分化情况 */
+      if(groups.length){
+        var top=groups[0];
+        h+='<div class="tg-detail"><b>'+E(top.label)+'</b>（'+top.count+' 个样本）组内特征差异：'+
+          '最常见的四化组合为 <b>'+E(top.topCombo)+'</b>';
+        if(top.subCombos && top.subCombos.length)
+          h+='，另有 '+top.subCombos.map(function(c){return E(c.c);}).join('、')+' 等细分';
+        h+='。同一类型下仍因四化落宫不同而产生分化，这正是「同类型 ≠ 同人生」的来源。</div>';
+      }
+      tgOut.innerHTML=h;
+    }
+    tgTabs.onclick=function(e){
+      var b=e.target.closest('button'); if(!b||!b.dataset.dim) return;
+      var bs=this.querySelectorAll('button');
+      for(var i=0;i<bs.length;i++) bs[i].classList.toggle('on',bs[i]===b);
+      drawGroups(b.dataset.dim);
+    };
+    drawGroups(ZW.TYPE.DIMS[0].key);
+  }
 
   /* 名人区别报告：切换选择即重算 */
   var pick=host.querySelector('#ccPick'), out=host.querySelector('#ccOut');
@@ -6098,9 +6836,16 @@ function loadHist(i){
   adopt(C,x.inp,false);go('result');toast('已载入 '+x.label+' 的命盘');
 }
 
+/* 从配置中心取波动区间参数 */
+function bandCfg(){
+  if(!window.ZW||!ZW.CONFIG) return undefined;
+  var g=ZW.CONFIG.group('band'), o={};
+  g.forEach(function(p){ o[p.key.split('.')[1]]=p.value; });
+  return o;
+}
 /* ---------- 排盘 ---------- */
 function adopt(C,inp,save){
-  S.chart=C;S.kline=ZW.buildKline(C);
+  S.chart=C;S.kline=ZW.buildKline(C,84,bandCfg());
   if(save)saveHist(inp||S.lastInp,C);
   $('#resTag').textContent=C.meta.name+' · '+C.meta.yearGZ+' · '+C.meta.juName;
   $('#readTag').textContent=C.meta.name+' · '+(S.reportMode==='full'?'十二卷详细报告已生成':'五卷简易报告已生成');
@@ -6222,6 +6967,12 @@ function renderYun(){
   if(!S.chart){host.innerHTML=emptyBox('↗','还没有运限数据','完成首次排盘后，这里会生成完整的人生 K 线。');return;}
   V.renderYun(host,S.chart,S.kline);
 }
+/* 参数变更后重算 K 线并重绘 */
+window.__WB_RECALC_KLINE=function(){
+  if(!S.chart) return;
+  S.kline=ZW.buildKline(S.chart,84,bandCfg());
+  renderYun();
+};
 function renderSimilar(){
   var host=$('#simBody');
   if(!S.chart){host.innerHTML=emptyBox('\u2726','还没有结构指纹','完成首次排盘后，这里会检索与你同类型的命盘。');return;}
